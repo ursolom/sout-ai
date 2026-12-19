@@ -1,5 +1,7 @@
-//! Link-test CLI: discover a phone, pair with Allow, stream audio,
-//! and print live latency/jitter/loss. The real UI arrives later.
+//! SŌT desktop: the window by default, the link-test CLI by name.
+//!
+//! `sout-desktop` opens the UI. `discover` and `connect` keep the
+//! scriptable CLI the latency measurements were built on.
 
 use std::io::Write;
 use std::sync::atomic::Ordering;
@@ -27,9 +29,13 @@ fn pairing_code() -> String {
     format!("{:06}", nanos % 1_000_000)
 }
 
+mod ui;
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        // No subcommand means the window; the CLI stays explicit.
+        None | Some("ui") => ui::run(),
         Some("discover") => {
             let phones = discover(Duration::from_secs(5)).expect("discovery failed");
             if phones.is_empty() {

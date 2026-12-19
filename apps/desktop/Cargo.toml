@@ -8,6 +8,19 @@ license.workspace = true
 sout-protocol = { path = "../../crates/sout-protocol" }
 sout-network = { path = "../../crates/sout-network" }
 sout-audio = { path = "../../crates/sout-audio" }
+# Trimmed to what the window uses: winit windowing, the GPU renderer
+# (needed for real translucency), and AccessKit. No interpreter, no
+# software renderer, no extra backends inflating the binary.
+slint = { version = "1.19", default-features = false, features = [
+    "std",
+    "compat-1-18",
+    "backend-winit",
+    "renderer-femtovg",
+    "accessibility",
+] }
+
+[build-dependencies]
+slint-build = "1.19"
 
 [lints]
 workspace = true
