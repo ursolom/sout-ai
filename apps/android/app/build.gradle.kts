@@ -6,6 +6,9 @@ plugins {
 android {
     namespace = "com.sout.app"
     compileSdk = 34
+    // Pinned to the NDK GitHub's Ubuntu runners preinstall, so CI
+    // builds the native module without downloading a toolchain.
+    ndkVersion = "27.3.13750724"
 
     defaultConfig {
         applicationId = "com.sout.app"
