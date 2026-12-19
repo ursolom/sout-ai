@@ -258,7 +258,12 @@ bool openStream(aaudio_sharing_mode_t sharing) {
     g.burstFrames = AAudioStream_getFramesPerBurst(g.stream);
     g.exclusive =
         AAudioStream_getSharingMode(g.stream) == AAUDIO_SHARING_MODE_EXCLUSIVE;
-    g.mmap = AAudioStream_isMmapUsed(g.stream);
+    // AAudio has no public "is MMAP" query. Exclusive sharing with
+    // the low-latency performance mode granted is the MMAP path in
+    // practice, so report that combination and nothing stronger.
+    g.mmap = g.exclusive &&
+             AAudioStream_getPerformanceMode(g.stream) ==
+                 AAUDIO_PERFORMANCE_MODE_LOW_LATENCY;
     // Two bursts of buffer: enough to absorb scheduling jitter, small
     // enough not to become the latency. The AAudio default is larger.
     if (g.burstFrames > 0) {
