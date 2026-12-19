@@ -1,4 +1,7 @@
 //! Wire format shared by the phone and the PC. See `protocol/v1/`.
+//!
+//! One frame format for both sides, defined once here and mirrored in
+//! Kotlin. If the two ever disagree, the golden tests fail first.
 
 pub const MAGIC: [u8; 4] = *b"SOT1";
 pub const VERSION: u8 = 1;
@@ -7,6 +10,8 @@ pub const SAMPLE_RATE: u32 = 16_000;
 pub const FRAME_MS: u32 = 10;
 pub const FRAME_SAMPLES: usize = (SAMPLE_RATE * FRAME_MS / 1000) as usize;
 pub const FRAME_BYTES: usize = FRAME_SAMPLES * 2;
+/// Hard cap on one datagram. A frame is 320 bytes; anything far above
+/// that is a bug or an attack, and is rejected before it is copied.
 pub const MAX_PAYLOAD: usize = 1_200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +80,8 @@ pub fn encode(header: &Header, payload: &[u8], out: &mut [u8]) -> Result<usize, 
     Ok(total)
 }
 
+/// Parses a datagram without copying: the payload borrows from the
+/// receive buffer, so decoding a frame costs a few integer reads.
 pub fn decode(datagram: &[u8]) -> Result<(Header, &[u8]), Error> {
     if datagram.len() < HEADER_LEN {
         return Err(Error::TooShort);

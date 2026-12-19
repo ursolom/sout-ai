@@ -40,6 +40,8 @@ pub fn discover(wait: Duration) -> std::io::Result<Vec<DiscoveredPhone>> {
                     .to_string();
                 if let Some(ip) = info.get_addresses().iter().next() {
                     let address = SocketAddr::new(*ip, info.get_port());
+                    // mDNS re-announces the same phone repeatedly;
+                    // the list shows each address once.
                     if !phones.iter().any(|p| p.address == address) {
                         phones.push(DiscoveredPhone { name, address });
                     }
@@ -61,6 +63,8 @@ pub struct ControlChannel {
 impl ControlChannel {
     pub fn connect(address: SocketAddr) -> std::io::Result<Self> {
         let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
+        // Control messages are tiny and time-sensitive (Allow, Start,
+        // Stop). Nagle would hold them back to batch with later bytes.
         stream.set_nodelay(true)?;
         Ok(Self {
             reader: BufReader::new(stream.try_clone()?),
@@ -110,6 +114,8 @@ pub struct AudioReceiver {
 impl AudioReceiver {
     pub fn bind() -> std::io::Result<Self> {
         let socket = UdpSocket::bind("0.0.0.0:0")?;
+        // Short timeout so the receive loop can notice the stop flag
+        // promptly without a second thread closing the socket.
         socket.set_read_timeout(Some(Duration::from_millis(200)))?;
         Ok(Self {
             socket,

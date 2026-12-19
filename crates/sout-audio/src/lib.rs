@@ -32,6 +32,8 @@ impl FrameRing {
         }
     }
 
+    /// Copies one frame in. Wrong-sized frames are ignored rather than
+    /// truncated: a partial frame would corrupt every sample after it.
     pub fn push(&mut self, frame: &[u8]) {
         if frame.len() != FRAME_BYTES {
             return;

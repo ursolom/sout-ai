@@ -11,8 +11,16 @@ object Protocol {
     const val FRAME_BYTES = FRAME_SAMPLES * 2
     const val HEADER_BYTES = 20
 
-    fun audioDatagram(sequence: Int, sentAtUs: Long, pcm: ByteArray): ByteArray {
-        val buffer = ByteBuffer.allocate(HEADER_BYTES + FRAME_BYTES)
+    // Writes one audio frame into a caller-owned buffer and returns its
+    // length. The streaming loop reuses one buffer for every frame, so
+    // sending 100 frames a second allocates nothing.
+    fun writeAudioDatagram(
+        out: ByteArray,
+        sequence: Int,
+        sentAtUs: Long,
+        pcm: ByteArray,
+    ): Int {
+        val buffer = ByteBuffer.wrap(out)
         buffer.put("SOT1".toByteArray(Charsets.US_ASCII))
         buffer.put(1) // version
         buffer.put(1) // audio
@@ -21,7 +29,7 @@ object Protocol {
         buffer.putLong(sentAtUs)
         buffer.putShort(FRAME_BYTES.toShort())
         buffer.put(pcm, 0, FRAME_BYTES)
-        return buffer.array()
+        return HEADER_BYTES + FRAME_BYTES
     }
 }
 

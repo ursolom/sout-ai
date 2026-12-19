@@ -47,7 +47,12 @@ class MicStreamer(private val host: InetAddress, private val udpPort: Int) {
             maxOf(minBuffer, Protocol.FRAME_BYTES * 2),
         )
         val socket = DatagramSocket()
+        // Buffers are allocated once, before the loop. At 100 frames a
+        // second, per-frame allocation is garbage the GC collects while
+        // the user is speaking, and that pause lands in the audio.
         val pcm = ByteArray(Protocol.FRAME_BYTES)
+        val datagram = ByteArray(Protocol.HEADER_BYTES + Protocol.FRAME_BYTES)
+        val packet = DatagramPacket(datagram, datagram.size, host, udpPort)
         var sequence = 0
         try {
             recorder.startRecording()
@@ -59,12 +64,16 @@ class MicStreamer(private val host: InetAddress, private val udpPort: Int) {
                     filled += read
                 }
                 if (filled < Protocol.FRAME_BYTES) continue
-                val datagram = Protocol.audioDatagram(
+                // Monotonic clock: only deltas matter, and wall-clock
+                // jumps must never corrupt the latency measurement.
+                Protocol.writeAudioDatagram(
+                    datagram,
                     sequence++,
                     System.nanoTime() / 1_000,
                     pcm,
                 )
-                val packet = DatagramPacket(datagram, datagram.size, host, udpPort)
+                // Same packet twice, back to back. One lost datagram is
+                // then invisible; the PC drops the duplicate by sequence.
                 socket.send(packet)
                 socket.send(packet)
             }
