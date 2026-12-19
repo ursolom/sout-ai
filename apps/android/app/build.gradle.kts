@@ -28,6 +28,12 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
+            // Pin the CMake the CI runners preinstall, and link the
+            // C++ runtime statically: capture.cpp uses std::thread
+            // and std::string, which the default system STL lacks.
+            // Static keeps the APK free of an extra shared library.
+            version = "3.31.5"
+            arguments += "-DANDROID_STL=c++_static"
         }
     }
 
