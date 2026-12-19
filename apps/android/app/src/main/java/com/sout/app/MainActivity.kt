@@ -161,8 +161,12 @@ class MainActivity : Activity() {
                 }
                 is Control.Start -> if (approved) {
                     streamer?.stop()
-                    streamer = MicStreamer(client.inetAddress, message.udpPort)
-                        .also { it.start() }
+                    val mic = MicStreamer(client.inetAddress, message.udpPort)
+                    streamer = mic
+                    // Report the capture engine and its buffer depth
+                    // so the PC can estimate mouth-to-PC latency from
+                    // real numbers, not guesses.
+                    reply("STREAMING\t${mic.start()}")
                     setStatus("Streaming microphone to the PC.")
                 }
                 Control.Stop -> {

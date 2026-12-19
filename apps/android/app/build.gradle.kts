@@ -13,6 +13,19 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0"
+        // Native capture ships for ARM phones only; that is the
+        // target hardware, and every extra ABI is dead APK weight.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    // AAudio capture module. CMake and the NDK come from the Android
+    // SDK; CI needs an NDK installed for this to build.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
     }
 
     buildTypes {
