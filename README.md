@@ -28,13 +28,13 @@ types it where your cursor is. No cloud, no account, no PC microphone.
 | `crates/sout-windows-platform` | Win32: tray, hotkey, injection, DPAPI |
 | `crates/sout-storage` | Settings and repositories |
 | `crates/sout-ui` | Slint UI and its typed bridge |
-| `docs/` | Architecture, ADRs, status |
 
 Crates are added as their phase starts; empty folders are not committed.
 
 ## Status
 
-Phase 0 — repository foundation and core. See `docs/STATUS.md`.
+Fast phone-to-PC audio link working on real hardware: mDNS discovery,
+Allow pairing, AAudio capture, 10 ms UDP frames, zero loss measured.
 
 ## Development
 

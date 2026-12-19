@@ -94,7 +94,7 @@ Comments are welcome and expected, in one consistent style:
 
 - Explain why, and the non-obvious decision. The code explains what.
 - Short and simple: one or two lines in plain language. A comment that
-  needs a paragraph belongs in `docs/` or an ADR, linked from the code.
+  needs a paragraph belongs in the PR description, linked from the code.
 - Document every public item: what it guarantees, what it costs, and
   what can fail.
 - Mark deliberate trade-offs where they happen, so the next reader
@@ -104,7 +104,7 @@ Comments are welcome and expected, in one consistent style:
 
 ## Tasks
 
-Work is planned as tasks in `docs/ROADMAP.md` and tracked as issues
+Work is planned as tasks and tracked as issues
 using the templates in `.github/ISSUE_TEMPLATE/`. Every task states
 its outcome and acceptance criteria before code starts. A phase is
 done only when its criteria pass on real devices.

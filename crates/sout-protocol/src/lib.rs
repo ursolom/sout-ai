@@ -111,13 +111,32 @@ pub fn decode(datagram: &[u8]) -> Result<(Header, &[u8]), Error> {
 /// Control channel messages, one UTF-8 line each over TCP.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Control {
-    Hello { pc_name: String, code: String },
+    Hello {
+        pc_name: String,
+        code: String,
+    },
     Accept,
     Reject,
-    Start { udp_port: u16 },
+    Start {
+        udp_port: u16,
+    },
+    /// Phone's reply to Start: which capture engine ran and how deep
+    /// its buffers are, so the PC can estimate capture latency.
+    Streaming {
+        engine: String,
+        sample_rate: u32,
+        burst_frames: u32,
+        buffer_frames: u32,
+        sharing: String,
+        path: String,
+    },
     Stop,
-    Ping { sent_at_us: u64 },
-    Pong { sent_at_us: u64 },
+    Ping {
+        sent_at_us: u64,
+    },
+    Pong {
+        sent_at_us: u64,
+    },
 }
 
 impl Control {
@@ -127,6 +146,16 @@ impl Control {
             Self::Accept => "ACCEPT\n".into(),
             Self::Reject => "REJECT\n".into(),
             Self::Start { udp_port } => format!("START\t{udp_port}\n"),
+            Self::Streaming {
+                engine,
+                sample_rate,
+                burst_frames,
+                buffer_frames,
+                sharing,
+                path,
+            } => format!(
+                "STREAMING\t{engine}\t{sample_rate}\t{burst_frames}\t{buffer_frames}\t{sharing}\t{path}\n"
+            ),
             Self::Stop => "STOP\n".into(),
             Self::Ping { sent_at_us } => format!("PING\t{sent_at_us}\n"),
             Self::Pong { sent_at_us } => format!("PONG\t{sent_at_us}\n"),
@@ -144,6 +173,14 @@ impl Control {
             "REJECT" => Some(Self::Reject),
             "START" => Some(Self::Start {
                 udp_port: parts.next()?.parse().ok()?,
+            }),
+            "STREAMING" => Some(Self::Streaming {
+                engine: parts.next()?.to_string(),
+                sample_rate: parts.next()?.parse().ok()?,
+                burst_frames: parts.next()?.parse().ok()?,
+                buffer_frames: parts.next()?.parse().ok()?,
+                sharing: parts.next()?.to_string(),
+                path: parts.next()?.to_string(),
             }),
             "STOP" => Some(Self::Stop),
             "PING" => Some(Self::Ping {
@@ -211,6 +248,14 @@ mod tests {
             },
             Control::Accept,
             Control::Start { udp_port: 47_111 },
+            Control::Streaming {
+                engine: "aaudio".into(),
+                sample_rate: 48_000,
+                burst_frames: 192,
+                buffer_frames: 384,
+                sharing: "exclusive".into(),
+                path: "mmap".into(),
+            },
             Control::Stop,
             Control::Ping { sent_at_us: 99 },
         ];

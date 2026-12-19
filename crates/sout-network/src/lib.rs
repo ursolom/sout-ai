@@ -76,6 +76,12 @@ impl ControlChannel {
         self.writer.write_all(message.to_line().as_bytes())
     }
 
+    /// Bounds how long `receive` waits. Used for the optional
+    /// STREAMING report so an older phone build cannot hang Start.
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        self.writer.set_read_timeout(timeout)
+    }
+
     pub fn receive(&mut self) -> std::io::Result<Option<Control>> {
         let mut line = String::new();
         if self.reader.read_line(&mut line)? == 0 {

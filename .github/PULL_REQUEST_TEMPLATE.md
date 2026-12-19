@@ -14,7 +14,6 @@
 
 - [ ] Builds and tests pass
 - [ ] No audio, transcript, or secret is logged
-- [ ] `docs/STATUS.md` updated if phase state changed
 
 ## Risks and rollback
 

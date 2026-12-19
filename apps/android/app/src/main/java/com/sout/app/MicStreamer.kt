@@ -14,20 +14,36 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The duplicate costs nothing on a LAN and hides single packet loss;
  * the PC dedupes by sequence number.
  *
- * AudioRecord with a minimal buffer for now. AAudio/Oboe is the next
- * step once we measure capture latency on the target phone.
+ * Two engines, same wire format. AAudio native capture is the fast
+ * path; AudioRecord below is the fallback for
+ * devices where the native stream will not open, so dictation never
+ * hard-fails. The returned info line tells the PC which engine ran
+ * and how deep its buffers are, for the latency estimate.
  */
 class MicStreamer(private val host: InetAddress, private val udpPort: Int) {
     private val running = AtomicBoolean(false)
     private var thread: Thread? = null
+    private var native = false
 
-    fun start() {
-        if (!running.compareAndSet(false, true)) return
+    fun start(): String {
+        if (!running.compareAndSet(false, true)) return "already"
+        val info = NativeCapture.start(host.hostAddress ?: "", udpPort)
+        if (info != null) {
+            native = true
+            return info
+        }
         thread = Thread({ stream() }, "sout-mic").apply { start() }
+        // Rate and zero burst/buffer mark the fallback clearly in the
+        // PC estimate instead of pretending to numbers we do not have.
+        return "audiorecord\t${Protocol.SAMPLE_RATE}\t0\t0\tshared\tlegacy"
     }
 
     fun stop() {
         running.set(false)
+        if (native) {
+            NativeCapture.stop()
+            native = false
+        }
         thread?.join(500)
         thread = null
     }

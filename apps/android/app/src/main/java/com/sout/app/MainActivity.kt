@@ -101,6 +101,14 @@ class MainActivity : Activity() {
             setStatus("Visible as ${deviceName()} (port ${socket.localPort}). Waiting for the PC...")
             while (alive && server != null) {
                 runCatching { handleClient(socket.accept()) }
+                // A finished session must not make the phone vanish.
+                // NSD registrations go stale after a client leaves
+                // (seen on the target phone: discover found nothing
+                // until the app was restarted), so re-register the
+                // same service before waiting for the next PC. The
+                // user should never have to touch the phone between
+                // dictations.
+                if (alive && server != null) readvertise(socket.localPort)
             }
         }
     }
@@ -122,6 +130,19 @@ class MainActivity : Activity() {
     private var registration: NsdManager.RegistrationListener? = null
 
     private fun deviceName(): String = Build.MODEL ?: "Android phone"
+
+    // Drops the old registration and publishes a fresh one on the
+    // same port. Unregister is asynchronous; registering immediately
+    // after can collide with the dying record, so failures retry
+    // once after a short pause instead of giving up silently.
+    private fun readvertise(port: Int) {
+        val manager = nsdManager ?: return
+        registration?.let { runCatching { manager.unregisterService(it) } }
+        registration = null
+        Thread.sleep(300)
+        advertise(port)
+        setStatus("Visible as ${deviceName()} (port $port). Waiting for the PC...")
+    }
 
     private fun advertise(port: Int) {
         val info = NsdServiceInfo().apply {
@@ -161,8 +182,12 @@ class MainActivity : Activity() {
                 }
                 is Control.Start -> if (approved) {
                     streamer?.stop()
-                    streamer = MicStreamer(client.inetAddress, message.udpPort)
-                        .also { it.start() }
+                    val mic = MicStreamer(client.inetAddress, message.udpPort)
+                    streamer = mic
+                    // Report the capture engine and its buffer depth
+                    // so the PC can estimate mouth-to-PC latency from
+                    // real numbers, not guesses.
+                    reply("STREAMING\t${mic.start()}")
                     setStatus("Streaming microphone to the PC.")
                 }
                 Control.Stop -> {
