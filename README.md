@@ -35,6 +35,18 @@ Crates are added as their phase starts; empty folders are not committed.
 
 Fast phone-to-PC audio link working on real hardware: mDNS discovery,
 Allow pairing, AAudio capture, 10 ms UDP frames, zero loss measured.
+Desktop window (Slint) for discovery, pairing, and live link stats.
+
+## Run
+
+```powershell
+# The window: pick your phone, tap Allow on it, speak.
+cargo run --release -p sout-desktop
+
+# The link-test CLI stays for scripted measurements.
+cargo run --release -p sout-desktop -- discover
+cargo run --release -p sout-desktop -- connect "Infinix X6812" --seconds 30 --wav test.wav
+```
 
 ## Development
 
