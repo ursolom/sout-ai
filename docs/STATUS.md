@@ -20,6 +20,7 @@
 | 2026-12-19 | `cargo test --workspace` (9 tests) + clippy `-D warnings` | Pass; UDP loopback assertions skipped where the sandbox forbids UDP |
 | 2026-12-19 | Android APK build | Not run: no Android SDK in the build environment |
 | 2026-12-19 | Real-device link test | Pending owner devices |
+| 2026-12-19 | `cargo fmt --check`, test, clippy after CI/rules pass | Pass locally; Android build runs in CI |
 
 ## Try the link
 
