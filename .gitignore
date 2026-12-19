@@ -1,0 +1,27 @@
+/target
+**/*.rs.bk
+
+# Android
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+keystore.properties
+*.jks
+*.keystore
+
+# Models are fetched explicitly by developers, never committed
+assets/models/*.onnx
+assets/models/*.bin
+
+# Local state and secrets
+.env
+*.pem
+*.key
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
