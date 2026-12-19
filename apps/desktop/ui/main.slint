@@ -1,0 +1,397 @@
+// SŌT desktop window.
+//
+// Design rules, kept deliberately strict:
+// - One neutral dark surface, one teal accent. Nothing else colored.
+// - Glass is only for the floating header pill and the stop control;
+//   content sits on a stable, readable surface underneath.
+// - The specular rim is a single light edge along the top of glass
+//   elements, the way real glass catches light. No gradients, no
+//   decorative blobs, no repeated glass cards.
+// - Arabic and English share the window. Labels pair both languages
+//   so neither reads as an afterthought.
+
+export struct PhoneRow {
+    name: string,
+    detail: string,
+}
+
+// The wave mark: five bars, like a voice level frozen mid-word.
+// Drawn, not an image, so it stays crisp at any DPI and costs nothing.
+component WaveMark inherits Rectangle {
+    in property <bool> live: false;
+    width: 30px;
+    height: 22px;
+
+    // Bar heights form a small wave; the middle bar carries the accent.
+    for spec[index] in [
+        { x: 0px, h: 8px },
+        { x: 7px, h: 15px },
+        { x: 14px, h: 21px },
+        { x: 21px, h: 13px },
+        { x: 28px, h: 7px },
+    ]: Rectangle {
+        x: spec.x;
+        y: (parent.height - spec.h) / 2;
+        width: 3px;
+        height: spec.h;
+        border-radius: 1.5px;
+        background: index == 2 || root.live ? #35c4b5 : #8a949e;
+        animate height { duration: 220ms; easing: ease-out; }
+    }
+}
+
+// One statistic: small label above, tabular value below. The grid of
+// these is plain text on the stable surface, never glass cards.
+component Stat inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 2px;
+
+    Text {
+        text: root.label;
+        font-size: 11px;
+        color: #8a949e;
+    }
+    Text {
+        text: root.value;
+        font-size: 19px;
+        font-weight: 600;
+        color: #eef2f4;
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "SŌT";
+    preferred-width: 430px;
+    preferred-height: 640px;
+    min-width: 380px;
+    min-height: 540px;
+    // Frameless and transparent: the rounded surface below is the
+    // window. The header pill drags it; buttons close/minimize.
+    no-frame: true;
+    background: transparent;
+    default-font-family: "Segoe UI";
+
+    // Screen state, driven from Rust: "discovering", "phones",
+    // "connecting", "streaming", or "error".
+    in property <string> screen: "discovering";
+    in property <[PhoneRow]> phones;
+    in property <string> status-line: "";
+    in property <string> pair-code: "";
+    in property <string> phone-name: "";
+    in property <string> error-line: "";
+    // Live link numbers, refreshed a few times per second from Rust.
+    in property <string> stat-rtt: "—";
+    in property <string> stat-jitter: "—";
+    in property <string> stat-lost: "—";
+    in property <string> stat-latency: "—";
+    in property <string> capture-line: "";
+    // Voice level 0..1 for the meter; updated on a UI timer.
+    in property <float> level: 0;
+
+    callback refresh();
+    callback connect(int);
+    callback stop-stream();
+    callback close-window();
+    callback minimize-window();
+
+    // The stable surface. Slightly translucent so the desktop shows
+    // through a little, opaque enough that text never fights it.
+    Rectangle {
+        border-radius: 22px;
+        background: #14181cd9;
+        border-width: 1px;
+        border-color: #ffffff14;
+
+        // Specular top edge: one bright hairline where light lands.
+        Rectangle {
+            x: 22px;
+            y: 0px;
+            width: parent.width - 44px;
+            height: 1px;
+            background: #ffffff38;
+        }
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 16px;
+
+            // Floating glass header: the only glass in the window,
+            // because it is the only element that floats.
+            Rectangle {
+                height: 58px;
+                border-radius: 18px;
+                background: #ffffff0d;
+                border-width: 1px;
+                border-color: #ffffff1f;
+
+                Rectangle {
+                    x: 18px;
+                    y: 0px;
+                    width: parent.width - 36px;
+                    height: 1px;
+                    background: #ffffff45;
+                }
+
+                // Dragging the header moves the frameless window.
+                TouchArea {
+                    moved => {
+                        if (self.pressed) {
+                            root.x += self.mouse-x - self.pressed-x;
+                            root.y += self.mouse-y - self.pressed-y;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 10px;
+                    spacing: 12px;
+                    alignment: stretch;
+
+                    WaveMark {
+                        y: (parent.height - self.height) / 2;
+                        live: root.screen == "streaming";
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 0px;
+                        Text {
+                            text: "SŌT";
+                            font-size: 19px;
+                            font-weight: 700;
+                            color: #eef2f4;
+                        }
+                        Text {
+                            text: "صوتك، على جهازك";
+                            font-size: 11px;
+                            color: #8a949e;
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // Window controls stay quiet until hovered.
+                    for label[index] in ["—", "✕"]: Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 10px;
+                        background: touch.has-hover ? #ffffff14 : transparent;
+                        Text {
+                            text: label;
+                            font-size: 13px;
+                            color: #c6ced6;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        touch := TouchArea {
+                            clicked => {
+                                if (index == 0) {
+                                    root.minimize-window();
+                                } else {
+                                    root.close-window();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Status line: one sentence, both languages where it helps.
+            Text {
+                text: root.status-line;
+                font-size: 14px;
+                color: #c6ced6;
+                wrap: word-wrap;
+            }
+
+            // Phone list. Rows are plain surfaces with a hairline
+            // divider; the accent appears only on hover/selection.
+            if root.screen == "phones" || root.screen == "discovering": VerticalLayout {
+                spacing: 8px;
+                vertical-stretch: 1;
+                alignment: start;
+
+                for phone[index] in root.phones: Rectangle {
+                    height: 62px;
+                    border-radius: 14px;
+                    background: row-touch.has-hover ? #ffffff10 : #ffffff07;
+                    border-width: 1px;
+                    border-color: row-touch.has-hover ? #35c4b555 : #ffffff0d;
+
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: phone.name;
+                                font-size: 16px;
+                                font-weight: 600;
+                                color: #eef2f4;
+                            }
+                            Text {
+                                text: phone.detail;
+                                font-size: 11px;
+                                color: #8a949e;
+                            }
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        Text {
+                            text: "اتصال";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: #35c4b5;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    row-touch := TouchArea {
+                        clicked => { root.connect(index); }
+                    }
+                }
+
+                if root.phones.length == 0 && root.screen == "phones": Text {
+                    text: "لا يوجد موبايل على الشبكة. افتح SŌT على الموبايل ودوس Start advertising، وتأكد إن الجهازين على نفس الواي فاي.";
+                    font-size: 13px;
+                    color: #8a949e;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Pairing: the comparison code is the whole screen. Big,
+            // spaced digits the user can check against the phone.
+            if root.screen == "connecting": VerticalLayout {
+                spacing: 10px;
+                vertical-stretch: 1;
+                alignment: center;
+
+                Text {
+                    text: root.pair-code;
+                    font-size: 52px;
+                    font-weight: 700;
+                    letter-spacing: 10px;
+                    color: #eef2f4;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "لو الكود ده نفس اللي على " + root.phone-name + "، دوس Allow على الموبايل.";
+                    font-size: 14px;
+                    color: #c6ced6;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Waiting for Allow on the phone…";
+                    font-size: 12px;
+                    color: #8a949e;
+                    horizontal-alignment: center;
+                }
+            }
+
+            // Streaming: level meter plus the four numbers that prove
+            // the link is fast. No charts, no decoration.
+            if root.screen == "streaming": VerticalLayout {
+                spacing: 18px;
+                vertical-stretch: 1;
+                alignment: start;
+
+                // Level meter: one track, one accent fill.
+                Rectangle {
+                    height: 8px;
+                    border-radius: 4px;
+                    background: #ffffff12;
+                    Rectangle {
+                        x: 0px;
+                        width: parent.width * clamp(root.level, 0, 1);
+                        height: parent.height;
+                        border-radius: 4px;
+                        background: #35c4b5;
+                        animate width { duration: 90ms; easing: ease-out; }
+                    }
+                }
+
+                GridLayout {
+                    spacing: 18px;
+                    Row {
+                        Stat { label: "زمن الوصول · mouth-to-PC"; value: root.stat-latency; }
+                        Stat { label: "الشبكة · RTT"; value: root.stat-rtt; }
+                    }
+                    Row {
+                        Stat { label: "الاهتزاز · jitter"; value: root.stat-jitter; }
+                        Stat { label: "الفقد · lost"; value: root.stat-lost; }
+                    }
+                }
+
+                Text {
+                    text: root.capture-line;
+                    font-size: 12px;
+                    color: #8a949e;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.screen == "error": VerticalLayout {
+                spacing: 10px;
+                vertical-stretch: 1;
+                alignment: center;
+                Text {
+                    text: root.error-line;
+                    font-size: 15px;
+                    color: #e8a09a;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Bottom action: one button, meaning depends on screen.
+            // Glass again, because it floats over the content edge.
+            Rectangle {
+                height: 52px;
+                border-radius: 16px;
+                background: root.screen == "streaming"
+                    ? (action-touch.has-hover ? #35c4b5e6 : #35c4b5cc)
+                    : (action-touch.has-hover ? #ffffff16 : #ffffff0d);
+                border-width: 1px;
+                border-color: root.screen == "streaming" ? #ffffff33 : #ffffff1f;
+
+                Rectangle {
+                    x: 16px;
+                    y: 0px;
+                    width: parent.width - 32px;
+                    height: 1px;
+                    background: #ffffff45;
+                }
+
+                Text {
+                    text: root.screen == "streaming" ? "إيقاف · Stop"
+                        : root.screen == "discovering" ? "جارٍ البحث…"
+                        : "ابحث من جديد · Refresh";
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: root.screen == "streaming" ? #06231f : #eef2f4;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                action-touch := TouchArea {
+                    clicked => {
+                        if (root.screen == "streaming") {
+                            root.stop-stream();
+                        } else if (root.screen != "discovering"
+                            && root.screen != "connecting") {
+                            root.refresh();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

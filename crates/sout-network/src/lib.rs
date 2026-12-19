@@ -137,8 +137,25 @@ impl AudioReceiver {
 
     /// Receives until `stop` is set. Buffers are allocated once here;
     /// the loop itself performs no allocation.
-    pub fn run(&mut self, stop: &AtomicBool, mut on_frame: impl FnMut(&[u8])) {
+    pub fn run(&mut self, stop: &AtomicBool, on_frame: impl FnMut(&[u8])) {
+        self.run_observed(stop, Duration::MAX, on_frame, |_| {});
+    }
+
+    /// Same receive loop, plus a stats snapshot every `interval`.
+    ///
+    /// The snapshot is how the UI shows live jitter/loss without
+    /// touching the hot path: the loop already wakes on its socket
+    /// timeout, and reporting a copied struct a few times per second
+    /// costs nothing next to 100 frames per second.
+    pub fn run_observed(
+        &mut self,
+        stop: &AtomicBool,
+        interval: Duration,
+        mut on_frame: impl FnMut(&[u8]),
+        mut on_stats: impl FnMut(LinkStats),
+    ) {
         let mut datagram = [0u8; HEADER_LEN + FRAME_BYTES + 64];
+        let mut last_report = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             match self.socket.recv(&mut datagram) {
                 Ok(len) => {
@@ -160,6 +177,14 @@ impl AudioReceiver {
                         || e.kind() == std::io::ErrorKind::TimedOut => {}
                 Err(_) => break,
             }
+            if last_report.elapsed() >= interval {
+                last_report = Instant::now();
+                on_stats(self.tracker.stats());
+            }
+        }
+        // One final snapshot so the UI ends on true totals.
+        if interval != Duration::MAX {
+            on_stats(self.tracker.stats());
         }
     }
 
