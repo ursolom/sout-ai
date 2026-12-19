@@ -21,6 +21,16 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
+        // Link the C++ runtime statically: capture.cpp uses
+        // std::thread and std::string, which the default system
+        // STL lacks. Static keeps the APK free of an extra
+        // shared library. Gradle only accepts CMake arguments
+        // here, under defaultConfig.
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=c++_static"
+            }
+        }
     }
 
     // AAudio capture module. CMake and the NDK come from the Android
@@ -28,12 +38,8 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
-            // Pin the CMake the CI runners preinstall, and link the
-            // C++ runtime statically: capture.cpp uses std::thread
-            // and std::string, which the default system STL lacks.
-            // Static keeps the APK free of an extra shared library.
+            // Pin the CMake the CI runners preinstall.
             version = "3.31.5"
-            arguments += "-DANDROID_STL=c++_static"
         }
     }
 
