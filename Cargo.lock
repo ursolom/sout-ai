@@ -4057,6 +4057,7 @@ dependencies = [
 name = "sout-desktop"
 version = "0.1.0"
 dependencies = [
+ "fontique",
  "slint",
  "slint-build",
  "sout-audio",

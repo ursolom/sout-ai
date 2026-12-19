@@ -19,6 +19,14 @@ slint = { version = "1.19", default-features = false, features = [
     "accessibility",
 ] }
 
+# Slint's text stack finds system fonts through fontconfig on Linux.
+# dlopen it instead of linking: build machines and CI runners then
+# need no libfontconfig-dev, and the binary runs wherever the
+# runtime library exists. This dependency exists only to flip that
+# feature on the fontique copy Slint already pulls in.
+[target.'cfg(target_os = "linux")'.dependencies]
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+
 [build-dependencies]
 slint-build = "1.19"
 
