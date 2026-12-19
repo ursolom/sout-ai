@@ -14,7 +14,11 @@ license = "LicenseRef-Proprietary"
 [workspace.lints.clippy]
 all = "warn"
 
+# Release is the build users run: full optimization, one codegen
+# unit for better inlining, thin LTO, stripped symbols for size.
+# Always measure with `cargo run --release`, never the debug build.
 [profile.release]
 lto = "thin"
 codegen-units = 1
 strip = true
+opt-level = 3
