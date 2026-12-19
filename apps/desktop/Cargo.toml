@@ -1,0 +1,13 @@
+[package]
+name = "sout-desktop"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sout-protocol = { path = "../../crates/sout-protocol" }
+sout-network = { path = "../../crates/sout-network" }
+sout-audio = { path = "../../crates/sout-audio" }
+
+[lints]
+workspace = true
