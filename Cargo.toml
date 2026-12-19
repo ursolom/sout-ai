@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sout-protocol",
+    "crates/sout-network",
+    "crates/sout-audio",
+    "apps/desktop",
+]
+
+[workspace.package]
+edition = "2021"
+license = "LicenseRef-Proprietary"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
