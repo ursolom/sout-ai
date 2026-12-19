@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the PC dedupes by sequence number.
  *
  * Two engines, same wire format. AAudio native capture is the fast
- * path (see docs/adr/0002); AudioRecord below is the fallback for
+ * path; AudioRecord below is the fallback for
  * devices where the native stream will not open, so dictation never
  * hard-fails. The returned info line tells the PC which engine ran
  * and how deep its buffers are, for the latency estimate.

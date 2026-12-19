@@ -4,7 +4,6 @@
 // the framework before Java sees a sample. AAudio with low-latency
 // mode, exclusive sharing, and a two-burst buffer can take the MMAP
 // path and hand us samples almost as the DSP produces them.
-// See docs/adr/0002-aaudio-native-capture.md for the full reasoning.
 //
 // Threading rules, kept strict because the callback is real-time:
 // - The AAudio callback only downsamples into a preallocated ring.
