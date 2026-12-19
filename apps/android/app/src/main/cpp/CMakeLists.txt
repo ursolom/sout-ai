@@ -4,6 +4,11 @@
 cmake_minimum_required(VERSION 3.22)
 project(sout_capture)
 
+# CMake defaults to C++14 with the NDK toolchain; capture.cpp uses
+# C++17 (if-init statements), so pin the standard explicitly.
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 add_library(sout_capture SHARED capture.cpp)
 
 # The callback runs every few milliseconds; keep it optimized and
