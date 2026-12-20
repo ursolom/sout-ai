@@ -9,6 +9,10 @@
 //   (RTT, jitter), isolated so BiDi order never breaks.
 // - One focal element per state, generous negative space, and no
 //   decorative background. If it does not inform or act, it is cut.
+// - Icons are Lucide SVGs, never text glyphs. Motion is physical
+//   and quiet: hover, press, state color, and the live wave only.
+
+import { IconDisplay, IconSet } from "@lucide";
 
 export struct PhoneRow {
     name: string,
@@ -106,6 +110,7 @@ component StateChip inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: 4px;
             background: root.tint;
+            opacity: 0.65 + 0.35 * sin(animation-tick() / 1ms * 0.36deg);
         }
         Text {
             text: root.label;
@@ -119,10 +124,10 @@ component StateChip inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "SŌT — صوت";
-    preferred-width: 430px;
-    preferred-height: 640px;
-    min-width: 380px;
-    min-height: 540px;
+    preferred-width: 404px;
+    preferred-height: 584px;
+    min-width: 368px;
+    min-height: 516px;
     // Frameless and transparent: the rounded surface below is the
     // window. The header drags it; quiet buttons close/minimize.
     no-frame: true;
@@ -144,6 +149,7 @@ export component MainWindow inherits Window {
     in property <string> stat-lost: "—";
     in property <string> stat-latency: "—";
     in property <string> capture-line: "";
+    in property <string> mic-line: "";
     // Voice level 0..1 from the real mic; drives mark and meter.
     in property <float> level: 0;
 
@@ -171,13 +177,13 @@ export component MainWindow inherits Window {
         }
 
         VerticalLayout {
-            padding: 20px;
-            spacing: 18px;
+            padding: 16px;
+            spacing: 14px;
 
             // Header: brand right (RTL start), window controls left.
             // This bar floats, so this bar is glass.
             Rectangle {
-                height: 60px;
+                height: 56px;
                 border-radius: 18px;
                 background: #ffffff0a;
                 border-width: 1px;
@@ -207,18 +213,25 @@ export component MainWindow inherits Window {
                     spacing: 12px;
 
                     // Window controls stay quiet until hovered.
-                    for label[index] in ["✕", "—"]: Rectangle {
+                    for label[index] in [0, 1]: Rectangle {
                         width: 34px;
                         height: 34px;
                         y: (parent.height - self.height) / 2;
                         border-radius: 10px;
-                        background: touch.has-hover ? #ffffff12 : transparent;
-                        Text {
-                            text: label;
-                            font-size: 13px;
-                            color: Tokens.muted;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        background: touch.pressed ? #ffffff1f
+                            : touch.has-hover ? #ffffff12 : transparent;
+                        animate background { duration: 140ms; easing: ease-out; }
+                        if index == 0: IconDisplay { icon: IconSet.X;
+                            size: 16px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            stroke: touch.has-hover ? Tokens.text : Tokens.muted;
+                        }
+                        if index == 1: IconDisplay { icon: IconSet.Minus;
+                            size: 16px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            stroke: touch.has-hover ? Tokens.text : Tokens.muted;
                         }
                         touch := TouchArea {
                             clicked => {
@@ -287,7 +300,10 @@ export component MainWindow inherits Window {
                 for phone[index] in root.phones: Rectangle {
                     height: 66px;
                     border-radius: 16px;
-                    background: row-touch.has-hover ? #ffffff0f : Tokens.raised;
+                    background: row-touch.pressed ? #ffffff17
+                            : row-touch.has-hover ? #ffffff0f : Tokens.raised;
+                    animate background { duration: 140ms; easing: ease-out; }
+                    animate border-color { duration: 140ms; easing: ease-out; }
                     border-width: 1px;
                     border-color: row-touch.has-hover ? #14b8a666 : Tokens.rim;
 
@@ -296,12 +312,10 @@ export component MainWindow inherits Window {
                         padding-right: 16px;
                         spacing: 12px;
 
-                        Text {
-                            text: "اتصال";
-                            font-size: 13px;
-                            font-weight: 700;
-                            color: Tokens.teal;
-                            vertical-alignment: center;
+                        IconDisplay { icon: IconSet.ChevronLeft;
+                            size: 18px;
+                            y: (parent.height - self.height) / 2;
+                            stroke: Tokens.teal;
                         }
 
                         Rectangle { horizontal-stretch: 1; }
@@ -325,11 +339,17 @@ export component MainWindow inherits Window {
                         }
 
                         Rectangle {
-                            width: 8px;
-                            height: 8px;
+                            width: 40px;
+                            height: 40px;
                             y: (parent.height - self.height) / 2;
-                            border-radius: 4px;
-                            background: Tokens.teal;
+                            border-radius: 12px;
+                            background: #14b8a61a;
+                            IconDisplay { icon: IconSet.Smartphone;
+                                size: 20px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                stroke: Tokens.teal;
+                            }
                         }
                     }
 
@@ -342,6 +362,10 @@ export component MainWindow inherits Window {
                     spacing: 10px;
                     alignment: center;
                     vertical-stretch: 1;
+                    HorizontalLayout {
+                        alignment: center;
+                        IconDisplay { icon: IconSet.WifiOff; size: 34px; stroke: Tokens.faint; }
+                    }
                     Text {
                         text: "الهاتف غير متصل";
                         font-size: 24px;
@@ -451,6 +475,14 @@ export component MainWindow inherits Window {
                 }
 
                 Text {
+                    text: root.mic-line;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Tokens.teal;
+                    horizontal-alignment: right;
+                    wrap: word-wrap;
+                }
+                Text {
                     text: root.capture-line;
                     font-size: 11px;
                     color: Tokens.faint;
@@ -465,6 +497,10 @@ export component MainWindow inherits Window {
                 vertical-stretch: 1;
                 alignment: center;
 
+                HorizontalLayout {
+                    alignment: center;
+                    IconDisplay { icon: IconSet.TriangleAlert; size: 36px; stroke: Tokens.red; }
+                }
                 HorizontalLayout {
                     alignment: center;
                     StateChip { label: "حدث خطأ"; tint: Tokens.red; }
@@ -498,9 +534,25 @@ export component MainWindow inherits Window {
                     background: Tokens.specular;
                 }
 
+                animate background { duration: 160ms; easing: ease-out; }
                 HorizontalLayout {
                     alignment: center;
                     spacing: 10px;
+                    if root.screen == "streaming": IconDisplay { icon: IconSet.Square;
+                        size: 15px;
+                        y: (parent.height - self.height) / 2;
+                        stroke: #04231f;
+                    }
+                    if root.screen == "phones" || root.screen == "error": IconDisplay { icon: IconSet.RefreshCw;
+                        size: 16px;
+                        y: (parent.height - self.height) / 2;
+                        stroke: Tokens.text;
+                    }
+                    if root.screen == "discovering" || root.screen == "connecting": IconDisplay { icon: IconSet.LoaderCircle;
+                        size: 16px;
+                        y: (parent.height - self.height) / 2;
+                        stroke: Tokens.amber;
+                    }
                     Text {
                         text: root.screen == "streaming" ? "إيقاف الإملاء"
                             : root.screen == "discovering" ? "جارٍ البحث…"
@@ -510,13 +562,6 @@ export component MainWindow inherits Window {
                         font-weight: 700;
                         color: root.screen == "streaming" ? #04231f : Tokens.text;
                         vertical-alignment: center;
-                    }
-                    if root.screen == "streaming": Rectangle {
-                        width: 12px;
-                        height: 12px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 3px;
-                        background: #04231f;
                     }
                 }
 

@@ -111,6 +111,7 @@ fn pairing_code() -> String {
 }
 
 mod ui;
+mod vmic;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -304,13 +305,17 @@ fn report_capture(control: &mut ControlChannel, one_way_ms: Option<f64>) {
         "Capture {engine} at {sample_rate} Hz, burst {burst_frames}, \
          buffer {buffer_frames} frames, {sharing}, {path} path"
     );
-    if sample_rate == 0 || buffer_frames == 0 {
+    if sample_rate == 0 || burst_frames == 0 {
         // Fallback engine does not expose its buffer depth; saying so
         // beats inventing a number for the comparison.
         println!("Capture buffer depth unknown on this engine.");
         return;
     }
-    let capture_ms = f64::from(buffer_frames) * 1000.0 / f64::from(sample_rate);
+    // Capture delay tracks one burst, not buffer capacity:
+    // AAudio keeps input buffers drained, so the 4096-frame
+    // capacity is headroom. Counting it as delay overstated
+    // mouth-to-PC by ~85 ms on the target phone.
+    let capture_ms = f64::from(burst_frames) * 1000.0 / f64::from(sample_rate);
     let frame_ms = 10.0;
     match one_way_ms {
         Some(network_ms) => println!(

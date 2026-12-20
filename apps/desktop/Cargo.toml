@@ -29,6 +29,24 @@ fontique = { version = "0.12", default-features = false, features = ["fontconfig
 
 [build-dependencies]
 slint-build = "1.19"
+# Lucide icons as a Slint library: real, consistent SVG icons
+# compiled in at build time, no runtime asset loading.
+lucide-slint = "1.94"
 
 [lints]
 workspace = true
+
+# Virtual microphone output is Windows-only: cpal renders into the
+# VB-CABLE endpoint, the windows crate switches the default mic.
+[target.'cfg(windows)'.dependencies]
+cpal = "0.18"
+windows-core = "0.101"
+windows = { version = "0.101", features = [
+    "Win32_Media_Audio",
+    "Win32_System_Com",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_Foundation",
+] }
