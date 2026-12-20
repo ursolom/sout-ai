@@ -13,6 +13,8 @@ use slint::{ModelRc, Timer, TimerMode, VecModel};
 use sout_network::{discover, shared_stop_flag, AudioReceiver, ControlChannel, DiscoveredPhone};
 use sout_protocol::Control;
 
+use crate::vmic;
+
 slint::include_modules!();
 
 /// Numbers the streaming thread publishes for the UI timer.
@@ -251,6 +253,14 @@ fn session(
     // with the network estimate this is the mouth-to-PC budget.
     let (capture_line, latency_line) = capture_report(&mut control, one_way_ms);
 
+    // Feed the virtual microphone from the same frames the meter
+    // samples. Missing cable is guidance, never a session failure.
+    let ring = vmic::new_ring();
+    let (virtual_mic, mic_status) = vmic::start(ring.clone());
+    let mic_line = match mic_status {
+        vmic::MicStatus::Live(text) | vmic::MicStatus::Missing(text) => text,
+    };
+
     let stop = shared_stop_flag();
     if let Ok(mut slot) = state.stop.lock() {
         *slot = Some(stop.clone());
@@ -275,6 +285,7 @@ fn session(
             window.set_stat_rtt(rtt_line.into());
             window.set_stat_latency(latency_line.into());
             window.set_capture_line(capture_line.into());
+            window.set_mic_line(mic_line.into());
         });
     }
 
@@ -286,6 +297,7 @@ fn session(
         &stop,
         Duration::from_millis(250),
         |frame| {
+            vmic::push_frame(&ring, frame);
             since_sample += 1;
             if since_sample == 10 {
                 since_sample = 0;
@@ -301,6 +313,8 @@ fn session(
         },
     );
 
+    // Dropping the feed restores the previous default microphone.
+    drop(virtual_mic);
     state.live.started_at.store(0, Ordering::Relaxed);
     let _ = control.send(&Control::Stop);
     if let Ok(mut slot) = state.stop.lock() {
@@ -338,10 +352,14 @@ fn capture_report(control: &mut ControlChannel, one_way_ms: Option<f64>) -> (Str
         "Capture {engine} at {sample_rate} Hz, burst {burst_frames}, \
          buffer {buffer_frames}, {sharing}, {path} path"
     );
-    if sample_rate == 0 || buffer_frames == 0 {
+    if sample_rate == 0 || burst_frames == 0 {
         return (line, "—".into());
     }
-    let capture_ms = f64::from(buffer_frames) * 1000.0 / f64::from(sample_rate);
+    // Capture delay tracks one burst, not buffer capacity:
+    // AAudio keeps input buffers drained, so the 4096-frame
+    // capacity is headroom. Counting it as delay overstated
+    // mouth-to-PC by ~85 ms on the target phone.
+    let capture_ms = f64::from(burst_frames) * 1000.0 / f64::from(sample_rate);
     let total = capture_ms + 10.0 + one_way_ms.unwrap_or(0.0);
     (line, format!("≈ {total:.1} ms"))
 }

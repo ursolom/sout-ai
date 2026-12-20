@@ -25,6 +25,7 @@
 #include <thread>
 #include <time.h>
 #include <unistd.h>
+#include <android/log.h>
 
 namespace {
 
@@ -243,7 +244,7 @@ void closeStream() {
 
 // Opens the stream with the requested sharing mode. Returns false so
 // the caller can retry shared, then fall back to AudioRecord.
-bool openStream(aaudio_sharing_mode_t sharing) {
+bool openStream(aaudio_sharing_mode_t sharing, aaudio_input_preset_t preset) {
     AAudioStreamBuilder* builder = nullptr;
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_INPUT);
@@ -257,17 +258,35 @@ bool openStream(aaudio_sharing_mode_t sharing) {
     // here makes the framework resample on a much slower path, which
     // is exactly the delay this module exists to remove. We do the
     // downsampling ourselves in the callback instead.
-    AAudioStreamBuilder_setInputPreset(
-        builder, AAUDIO_INPUT_PRESET_VOICE_RECOGNITION);
+    AAudioStreamBuilder_setInputPreset(builder, preset);
+    // Capacity is not latency for input: the framework keeps the
+    // buffer as empty as it can. But a legacy-path stream only gets
+    // the FAST track when capacity is at least 4096 frames, so ask
+    // for exactly that instead of accepting a larger default.
+    AAudioStreamBuilder_setBufferCapacityInFrames(builder, 4096);
+    // Small, frequent callbacks: 240 frames is 5 ms at 48 kHz, so
+    // samples reach us in thin slices instead of one deep lump.
+    AAudioStreamBuilder_setFramesPerDataCallback(builder, 240);
     AAudioStreamBuilder_setDataCallback(builder, onAudio, nullptr);
     AAudioStreamBuilder_setErrorCallback(builder, onError, nullptr);
     const aaudio_result_t result =
         AAudioStreamBuilder_openStream(builder, &g.stream);
     AAudioStreamBuilder_delete(builder);
     if (result != AAUDIO_OK || g.stream == nullptr) {
+        // Log why, so a refused exclusive stream is a fact in
+        // logcat instead of a mystery on the PC screen.
+        __android_log_print(ANDROID_LOG_WARN, "SoutMic",
+                            "aaudio open failed sharing=%d preset=%d result=%d",
+                            int(sharing), int(preset), int(result));
         g.stream = nullptr;
         return false;
     }
+    __android_log_print(
+        ANDROID_LOG_INFO, "SoutMic",
+        "aaudio open sharing=%d preset=%d rate=%d burst=%d buffer=%d",
+        int(sharing), int(preset), AAudioStream_getSampleRate(g.stream),
+        AAudioStream_getFramesPerBurst(g.stream),
+        AAudioStream_getBufferSizeInFrames(g.stream));
     // The callback assumes mono PCM16. A device that grants
     // something else would produce garbage frames, so refuse it
     // and let Kotlin fall back instead of streaming noise.
@@ -286,11 +305,12 @@ bool openStream(aaudio_sharing_mode_t sharing) {
     g.mmap = g.exclusive &&
              AAudioStream_getPerformanceMode(g.stream) ==
                  AAUDIO_PERFORMANCE_MODE_LOW_LATENCY;
-    // Two bursts of buffer: enough to absorb scheduling jitter, small
-    // enough not to become the latency. The AAudio default is larger.
-    if (g.burstFrames > 0) {
-        AAudioStream_setBufferSizeInFrames(g.stream, g.burstFrames * 2);
-    }
+    // Ask for a two-burst buffer and keep whatever is granted.
+    // Note: setBufferSizeInFrames is documented as output-only and
+    // input streams ignore it, which is why the granted size can
+    // stay at the 4096-frame capacity. That number is headroom,
+    // not delay: input is drained as fast as callbacks run, so
+    // real capture delay tracks the burst, not the capacity.
     g.bufferFrames = AAudioStream_getBufferSizeInFrames(g.stream);
     g.step = double(g.sampleRate) / kOutRate;
     return g.sampleRate >= kOutRate;
@@ -324,10 +344,19 @@ Java_com_sout_app_NativeCapture_nativeStart(
     g.socketFd = socket(g.address.ss_family, SOCK_DGRAM, 0);
     if (g.socketFd < 0) return nullptr;
 
-    // Exclusive first for the MMAP path; shared still beats
-    // AudioRecord, so it is the second choice, not a failure.
-    if (!openStream(AAUDIO_SHARING_MODE_EXCLUSIVE) &&
-        !openStream(AAUDIO_SHARING_MODE_SHARED)) {
+    // Exclusive first for the MMAP path. VoicePerformance is the
+    // preset built for low-latency capture; some devices only grant
+    // exclusive/MMAP with it, others refuse it, so try it first and
+    // walk down to VoiceRecognition, then shared as last AAudio
+    // choice before Kotlin falls back to AudioRecord.
+    if (!openStream(AAUDIO_SHARING_MODE_EXCLUSIVE,
+                    AAUDIO_INPUT_PRESET_VOICE_PERFORMANCE) &&
+        !openStream(AAUDIO_SHARING_MODE_EXCLUSIVE,
+                    AAUDIO_INPUT_PRESET_VOICE_RECOGNITION) &&
+        !openStream(AAUDIO_SHARING_MODE_SHARED,
+                    AAUDIO_INPUT_PRESET_VOICE_PERFORMANCE) &&
+        !openStream(AAUDIO_SHARING_MODE_SHARED,
+                    AAUDIO_INPUT_PRESET_VOICE_RECOGNITION)) {
         stopCapture();
         return nullptr;
     }
