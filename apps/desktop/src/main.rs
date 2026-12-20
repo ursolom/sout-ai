@@ -225,17 +225,37 @@ fn connect(args: &[String]) {
 
     let mut pcm: Vec<u8> = Vec::new();
     let started = Instant::now();
-    let mut last_report = Instant::now();
-    receiver.run(&stop, |frame| {
-        if wav_path.is_some() {
-            pcm.extend_from_slice(frame);
-        }
-        if last_report.elapsed() >= Duration::from_secs(1) {
-            last_report = Instant::now();
-            print!("\r{:.0}s streaming...", started.elapsed().as_secs_f64());
+    let mut warned_no_audio = false;
+    // The seconds counter rides the stats snapshot, not frame
+    // arrival. When capture stalls on the phone, zero frames used
+    // to mean a frozen screen that looked like a hang; now the
+    // counter keeps moving and the missing audio is called out.
+    receiver.run_observed(
+        &stop,
+        Duration::from_secs(1),
+        |frame| {
+            if wav_path.is_some() {
+                pcm.extend_from_slice(frame);
+            }
+        },
+        |stats| {
+            print!(
+                "\r{:.0}s streaming... frames {}",
+                started.elapsed().as_secs_f64(),
+                stats.received
+            );
             let _ = std::io::stdout().flush();
-        }
-    });
+            if stats.received == 0
+                && !warned_no_audio
+                && started.elapsed() >= Duration::from_secs(3)
+            {
+                warned_no_audio = true;
+                println!(
+                    "\nNo audio frames yet. The phone should fall back                      to AudioRecord on its own; check its screen for                      the engine note, and that mic permission is on."
+                );
+            }
+        },
+    );
 
     let _ = control.send(&Control::Stop);
     let stats = receiver.stats();
@@ -263,7 +283,9 @@ fn connect(args: &[String]) {
 /// summing the known stages is the honest approximation, and it is
 /// what before/after comparisons on the same phone should use.
 fn report_capture(control: &mut ControlChannel, one_way_ms: Option<f64>) {
-    let _ = control.set_read_timeout(Some(Duration::from_secs(1)));
+    let _ = // The phone now proves its capture engine sends frames before
+    // replying, which can take a moment when AAudio falls back.
+    control.set_read_timeout(Some(Duration::from_secs(3)));
     let message = control.receive().ok().flatten();
     let _ = control.set_read_timeout(None);
     let Some(Control::Streaming {
