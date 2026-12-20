@@ -10,24 +10,35 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
-import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
 
 /**
- * Link-test screen: advertise by name, approve the PC, stream the mic.
- * The real companion UI replaces this once the link is proven.
+ * Companion screen: advertise by name, approve the PC, stream the mic.
+ *
+ * Arabic RTL, one screen, every state in plain words. The glass is
+ * simulated with a translucent fill and a hairline rim: Android 11
+ * has no backdrop blur, and a fake blur would cost frames on the
+ * exact device whose audio latency we are protecting. One teal
+ * accent, neutral dark surfaces, nothing decorative without a job.
  */
 class MainActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var wave: WaveView
+    private lateinit var stopMic: Button
     private val executor = Executors.newSingleThreadExecutor()
     private var server: ServerSocket? = null
     private var streamer: MicStreamer? = null
@@ -38,35 +49,108 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The whole screen reads right to left; the brand name and
+        // the pairing code stay Latin, which Android handles.
+        window.decorView.layoutDirection = View.LAYOUT_DIRECTION_RTL
+
         status = TextView(this).apply {
-            textSize = 18f
+            textSize = 17f
             gravity = Gravity.CENTER
+            setTextColor(Color.rgb(220, 228, 232))
+            setLineSpacing(0f, 1.35f)
         }
+        wave = WaveView(this)
         val toggle = Button(this).apply {
-            text = "Start advertising"
+            text = "ابدأ الإعلان عن الموبايل"
+            textSize = 17f
+            setTextColor(Color.rgb(8, 20, 20))
+            background = pill(Color.rgb(53, 196, 181))
+            setPadding(48, 28, 48, 28)
             setOnClickListener {
                 if (server == null) startLink() else stopLink()
-                text = if (server == null) "Start advertising" else "Stop"
+                text = if (server == null) "ابدأ الإعلان عن الموبايل" else "إيقاف الإعلان"
             }
+        }
+        // Visible only while audio is actually flowing, so stopping
+        // the mic is always one obvious tap away.
+        stopMic = Button(this).apply {
+            text = "إيقاف الميكروفون"
+            textSize = 16f
+            setTextColor(Color.rgb(255, 180, 170))
+            background = pill(Color.argb(40, 255, 120, 100))
+            setPadding(48, 24, 48, 24)
+            visibility = View.GONE
+            setOnClickListener {
+                streamer?.stop()
+                streamer = null
+                setStreaming(false)
+                setStatus("الميكروفون مقفول. لسه متصل بالكمبيوتر.")
+            }
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(56, 64, 56, 64)
+            background = glass()
+            addView(TextView(this@MainActivity).apply {
+                text = "SŌT"
+                textSize = 34f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "قولها.. تتكتب"
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(140, 160, 168))
+                setPadding(0, 8, 0, 40)
+            })
+            addView(wave, LinearLayout.LayoutParams(360, 120))
+            addView(status, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, 40, 0, 40) })
+            addView(toggle)
+            addView(stopMic, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, 24, 0, 0) })
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(64, 64, 64, 64)
-            addView(TextView(this@MainActivity).apply {
-                text = "SŌT microphone"
-                textSize = 28f
-                gravity = Gravity.CENTER
-            })
-            addView(status)
-            addView(toggle)
+            setPadding(40, 40, 40, 40)
+            setBackgroundColor(Color.rgb(16, 20, 24))
+            addView(card, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
         })
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
         }
-        setStatus("Idle. Same Wi-Fi as the PC, then start advertising.")
+        setStatus("جاهز. خلّي الموبايل والكمبيوتر على نفس الواي فاي، وبعدين ابدأ الإعلان.")
+    }
+
+    // Simulated glass: translucent neutral fill, hairline rim that
+    // catches the light on the top edge. No blur, no gradient wash.
+    private fun glass(): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = 48f
+        setColor(Color.argb(28, 255, 255, 255))
+        setStroke(2, Color.argb(70, 255, 255, 255))
+    }
+
+    private fun pill(fill: Int): GradientDrawable = GradientDrawable().apply {
+        cornerRadius = 999f
+        setColor(fill)
+    }
+
+    private fun setStreaming(on: Boolean) = runOnUiThread {
+        wave.live = on
+        wave.invalidate()
+        stopMic.visibility = if (on) View.VISIBLE else View.GONE
     }
 
     override fun onDestroy() {
@@ -98,7 +182,7 @@ class MainActivity : Activity() {
             val socket = ServerSocket(0)
             server = socket
             advertise(socket.localPort)
-            setStatus("Visible as ${deviceName()} (port ${socket.localPort}). Waiting for the PC...")
+            setStatus("الموبايل ظاهر باسم ${deviceName()}. مستني الكمبيوتر يتصل...")
             while (alive && server != null) {
                 runCatching { handleClient(socket.accept()) }
                 // A finished session must not make the phone vanish.
@@ -124,7 +208,7 @@ class MainActivity : Activity() {
         registration = null
         multicastLock?.takeIf { it.isHeld }?.release()
         wifiLock?.takeIf { it.isHeld }?.release()
-        setStatus("Stopped.")
+        setStatus("الإعلان واقف. دوس ابدأ الإعلان عشان الكمبيوتر يشوف الموبايل.")
     }
 
     private var registration: NsdManager.RegistrationListener? = null
@@ -141,7 +225,7 @@ class MainActivity : Activity() {
         registration = null
         Thread.sleep(300)
         advertise(port)
-        setStatus("Visible as ${deviceName()} (port $port). Waiting for the PC...")
+        setStatus("الموبايل ظاهر باسم ${deviceName()}. مستني الكمبيوتر يتصل...")
     }
 
     private fun advertise(port: Int) {
@@ -153,7 +237,7 @@ class MainActivity : Activity() {
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {}
             override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {
-                setStatus("mDNS failed ($error). Use --host with this phone's IP and port $port.")
+                setStatus("الإعلان التلقائي فشل. اتصل من الكمبيوتر بـ --host وعنوان الموبايل والمنفذ $port.")
             }
             override fun onServiceUnregistered(info: NsdServiceInfo) {}
             override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) {}
@@ -178,22 +262,29 @@ class MainActivity : Activity() {
                     approved = askAllow(message)
                     reply(if (approved) "ACCEPT" else "REJECT")
                     if (!approved) break
-                    setStatus("Connected to ${message.pcName}. Mic is off until dictation starts.")
+                    setStatus("متصل بـ ${message.pcName}. الميكروفون مقفول لحد ما الإملاء يبدأ.")
                 }
                 is Control.Start -> if (approved) {
                     streamer?.stop()
-                    val mic = MicStreamer(client.inetAddress, message.udpPort)
+                    // Engine switches and mic failures land on the
+                    // phone screen, never as silent dead air.
+                    val mic = MicStreamer(client.inetAddress, message.udpPort) { note ->
+                        setStatus(note)
+                    }
                     streamer = mic
                     // Report the capture engine and its buffer depth
                     // so the PC can estimate mouth-to-PC latency from
                     // real numbers, not guesses.
-                    reply("STREAMING\t${mic.start()}")
-                    setStatus("Streaming microphone to the PC.")
+                    val info = mic.start()
+                    reply("STREAMING\t$info")
+                    setStreaming(true)
+                    setStatus("الميكروفون شغال وبيبعت للكمبيوتر (${engineName(info)}). اتكلم براحتك.")
                 }
                 Control.Stop -> {
                     streamer?.stop()
                     streamer = null
-                    setStatus("Mic off. Still connected.")
+                    setStreaming(false)
+                    setStatus("الميكروفون مقفول. لسه متصل بالكمبيوتر.")
                 }
                 is Control.Ping -> reply("PONG\t${message.sentAtUs}")
                 null -> Unit
@@ -202,7 +293,8 @@ class MainActivity : Activity() {
         streamer?.stop()
         streamer = null
         runCatching { client.close() }
-        if (alive && server != null) setStatus("PC disconnected. Waiting again...")
+        setStreaming(false)
+        if (alive && server != null) setStatus("الكمبيوتر فصل. مستني اتصال جديد...")
     }
 
     private fun askAllow(hello: Control.Hello): Boolean {
@@ -210,14 +302,42 @@ class MainActivity : Activity() {
         var allowed = false
         runOnUiThread {
             AlertDialog.Builder(this)
-                .setTitle("Allow ${hello.pcName}?")
-                .setMessage("Code ${hello.code}\n\nAllow only if the same code is on the PC screen.")
-                .setPositiveButton("Allow") { _, _ -> allowed = true; latch.countDown() }
-                .setNegativeButton("Deny") { _, _ -> latch.countDown() }
+                .setTitle("تسمح لـ ${hello.pcName}؟")
+                .setMessage("الكود ${hello.code}\n\nوافق بس لو نفس الكود ظاهر على شاشة الكمبيوتر.")
+                .setPositiveButton("موافقة") { _, _ -> allowed = true; latch.countDown() }
+                .setNegativeButton("رفض") { _, _ -> latch.countDown() }
                 .setOnCancelListener { latch.countDown() }
                 .show()
         }
         latch.await()
         return allowed
+    }
+
+    // The engine name in words the user can act on, not a code.
+    private fun engineName(info: String): String =
+        if (info.startsWith("aaudio")) "وضع السرعة القصوى" else "الوضع الاحتياطي"
+}
+
+/**
+ * Five-bar wave mark. Grey at rest, teal while the mic is live, so
+ * the recording state is readable from across the room.
+ */
+private class WaveView(context: Context) : View(context) {
+    var live: Boolean = false
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val heights = floatArrayOf(0.35f, 0.7f, 1f, 0.7f, 0.35f)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        paint.color = if (live) Color.rgb(53, 196, 181) else Color.rgb(90, 105, 112)
+        paint.strokeWidth = width / 14f
+        val step = width / 6f
+        heights.forEachIndexed { index, fraction ->
+            val x = step * (index + 1)
+            val half = height * fraction / 2f
+            canvas.drawLine(x, height / 2f - half, x, height / 2f + half, paint)
+        }
     }
 }

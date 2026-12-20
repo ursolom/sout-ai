@@ -79,6 +79,16 @@ struct Capture {
     int bufferFrames = 0;
     bool exclusive = false;
     bool mmap = false;
+
+    // Health counters Kotlin watches. Some devices open an AAudio
+    // stream, report success, and then never call the data callback
+    // (seen on the target Infinix after the AAudio switch). Without
+    // these, that failure is silent: STREAMING is reported and no
+    // frame ever leaves the phone. Kotlin polls framesSent and
+    // falls back to AudioRecord when it does not move.
+    std::atomic<uint64_t> framesSent{0};
+    std::atomic<uint64_t> callbacks{0};
+    std::atomic<int> errorCode{0};
 };
 
 Capture g;
@@ -111,6 +121,7 @@ void emitSample(int16_t sample) {
 
 aaudio_data_callback_result_t onAudio(
     AAudioStream*, void*, void* audioData, int32_t numFrames) {
+    g.callbacks.fetch_add(1, std::memory_order_relaxed);
     const auto* input = static_cast<const int16_t*>(audioData);
     for (int32_t i = 0; i < numFrames; ++i) {
         // Walk the phase accumulator across this burst. Each time it
@@ -129,9 +140,11 @@ aaudio_data_callback_result_t onAudio(
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
-void onError(AAudioStream*, void*, aaudio_result_t) {
+void onError(AAudioStream*, void*, aaudio_result_t error) {
     // Exclusive streams get disconnected when another app takes the
-    // mic. Stop cleanly; the next Start from the PC reopens us.
+    // mic. Record why and stop; Kotlin's watchdog sees framesSent
+    // freeze and switches to AudioRecord instead of going silent.
+    g.errorCode.store(int(error));
     g.running.store(false);
 }
 
@@ -187,6 +200,7 @@ void sendLoop() {
                reinterpret_cast<sockaddr*>(&g.address), g.addressLen);
         sendto(g.socketFd, datagram, kDatagramBytes, 0,
                reinterpret_cast<sockaddr*>(&g.address), g.addressLen);
+        g.framesSent.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -254,6 +268,14 @@ bool openStream(aaudio_sharing_mode_t sharing) {
         g.stream = nullptr;
         return false;
     }
+    // The callback assumes mono PCM16. A device that grants
+    // something else would produce garbage frames, so refuse it
+    // and let Kotlin fall back instead of streaming noise.
+    if (AAudioStream_getChannelCount(g.stream) != 1 ||
+        AAudioStream_getFormat(g.stream) != AAUDIO_FORMAT_PCM_I16) {
+        closeStream();
+        return false;
+    }
     g.sampleRate = AAudioStream_getSampleRate(g.stream);
     g.burstFrames = AAudioStream_getFramesPerBurst(g.stream);
     g.exclusive =
@@ -311,6 +333,9 @@ Java_com_sout_app_NativeCapture_nativeStart(
     }
     g.head.store(0);
     g.tail.store(0);
+    g.framesSent.store(0);
+    g.callbacks.store(0);
+    g.errorCode.store(0);
     g.sequence = 0;
     g.phase = 0.0;
     g.filled = 0;
@@ -331,6 +356,18 @@ Java_com_sout_app_NativeCapture_nativeStart(
 JNIEXPORT void JNICALL
 Java_com_sout_app_NativeCapture_nativeStop(JNIEnv*, jobject) {
     stopCapture();
+}
+
+// Frames actually sent. Kotlin compares successive reads to prove
+// the stream is alive; a frozen counter means fallback time.
+JNIEXPORT jlong JNICALL
+Java_com_sout_app_NativeCapture_nativeFramesSent(JNIEnv*, jobject) {
+    return jlong(g.framesSent.load(std::memory_order_relaxed));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_sout_app_NativeCapture_nativeError(JNIEnv*, jobject) {
+    return jint(g.errorCode.load());
 }
 
 }  // extern "C"

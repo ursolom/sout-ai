@@ -3,12 +3,14 @@
 //! `sout-desktop` opens the UI. `discover` and `connect` keep the
 //! scriptable CLI the latency measurements were built on.
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
+use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sout_network::{
     discover, parse_manual_address, shared_stop_flag, AudioReceiver, ControlChannel,
+    DiscoveredPhone,
 };
 use sout_protocol::Control;
 
@@ -17,6 +19,85 @@ fn usage() -> ! {
         "usage:\n  sout-desktop discover\n  sout-desktop connect <phone-name> [--seconds N] [--wav PATH]\n  sout-desktop connect --host <lan-ip:port> [--seconds N] [--wav PATH]"
     );
     std::process::exit(2);
+}
+
+/// Ends the CLI with a plain message and a failure code.
+///
+/// A phone that is asleep, off the Wi-Fi, or mid-restart is an
+/// ordinary thing to meet here, not a bug in this program, so the
+/// CLI reports it and exits instead of panicking with a backtrace
+/// note the user can do nothing with.
+fn fail(message: String) -> ! {
+    eprintln!("{message}");
+    std::process::exit(1);
+}
+
+/// Browses for phones, turning a discovery error into the same
+/// plain report every other CLI failure gets.
+fn discover_phones() -> Vec<DiscoveredPhone> {
+    discover(Duration::from_secs(5))
+        .unwrap_or_else(|error| fail(format!("Discovery failed: {error}")))
+}
+
+/// Finds one phone by its advertised name, if it is visible now.
+fn find_phone(name: &str) -> Option<SocketAddr> {
+    discover_phones()
+        .iter()
+        .find(|phone| phone.name.eq_ignore_ascii_case(name))
+        .map(|phone| phone.address)
+}
+
+/// The next step worth trying after a failed connect, in words.
+fn connect_hint(error: &std::io::Error) -> &'static str {
+    match error.kind() {
+        ErrorKind::TimedOut => {
+            "The phone did not answer. Open SŌT on the phone, tap \
+             Start advertising, keep both on the same Wi-Fi, then try again."
+        }
+        ErrorKind::ConnectionRefused => {
+            "The phone is visible but not accepting connections. \
+             Tap Stop, then Start advertising again on the phone."
+        }
+        _ => {
+            "Check that SŌT is open on the phone, advertising, \
+             and on the same Wi-Fi as this PC."
+        }
+    }
+}
+
+/// Opens the control channel to the phone.
+///
+/// A name lookup can hand back a stale mDNS record: after a
+/// session the phone re-registers itself, and the PC may still
+/// hold the old address, so the first connect times out even
+/// though the phone is right there. When the target came from a
+/// name, one fresh lookup and one retry recover from that
+/// without the user touching the phone. A manual `--host`
+/// address is taken as given and never second-guessed.
+fn connect_control(address: SocketAddr, phone_name: Option<&str>) -> ControlChannel {
+    let first_error = match ControlChannel::connect(address) {
+        Ok(control) => return control,
+        Err(error) => error,
+    };
+    let Some(name) = phone_name else {
+        fail(format!(
+            "Cannot reach the phone at {address}: {first_error}. {}",
+            connect_hint(&first_error)
+        ));
+    };
+    eprintln!("'{name}' did not answer at {address}; looking it up again...");
+    let Some(fresh) = find_phone(name) else {
+        fail(format!(
+            "Phone '{name}' is no longer visible. {}",
+            connect_hint(&first_error)
+        ));
+    };
+    ControlChannel::connect(fresh).unwrap_or_else(|error| {
+        fail(format!(
+            "Cannot reach '{name}' at {fresh}: {error}. {}",
+            connect_hint(&error)
+        ))
+    })
 }
 
 fn pairing_code() -> String {
@@ -37,7 +118,7 @@ fn main() {
         // No subcommand means the window; the CLI stays explicit.
         None | Some("ui") => ui::run(),
         Some("discover") => {
-            let phones = discover(Duration::from_secs(5)).expect("discovery failed");
+            let phones = discover_phones();
             if phones.is_empty() {
                 println!("No phones found. Open SŌT on the phone, same Wi-Fi.");
             }
@@ -52,6 +133,9 @@ fn main() {
 
 fn connect(args: &[String]) {
     let mut target = None;
+    // Remember whether the target came from a name lookup, so a
+    // stale record can be refreshed; a manual address cannot.
+    let mut phone_name: Option<String> = None;
     let mut seconds = 30u64;
     let mut wav_path: Option<String> = None;
     let mut i = 0;
@@ -60,6 +144,7 @@ fn connect(args: &[String]) {
             "--host" => {
                 i += 1;
                 target = args.get(i).and_then(|text| parse_manual_address(text));
+                phone_name = None;
                 if target.is_none() {
                     eprintln!("--host needs a LAN address like 192.168.1.20:47111");
                     std::process::exit(2);
@@ -74,15 +159,14 @@ fn connect(args: &[String]) {
                 wav_path = args.get(i).cloned();
             }
             name => {
-                let phones = discover(Duration::from_secs(5)).expect("discovery failed");
-                target = phones
-                    .iter()
-                    .find(|p| p.name.eq_ignore_ascii_case(name))
-                    .map(|p| p.address);
+                target = find_phone(name);
                 if target.is_none() {
-                    eprintln!("Phone '{name}' not found. Run: sout-desktop discover");
-                    std::process::exit(1);
+                    fail(format!(
+                        "Phone '{name}' not found. Open SŌT on the phone, \
+                         tap Start advertising, then run: sout-desktop discover"
+                    ));
                 }
+                phone_name = Some(name.to_string());
             }
         }
         i += 1;
@@ -93,15 +177,18 @@ fn connect(args: &[String]) {
     let pc_name = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_else(|_| "PC".into());
-    let mut control = ControlChannel::connect(address).expect("cannot reach phone");
+    let mut control = connect_control(address, phone_name.as_deref());
     control
         .send(&Control::Hello {
             pc_name,
             code: code.clone(),
         })
-        .expect("hello failed");
+        .unwrap_or_else(|error| fail(format!("Could not greet the phone: {error}")));
     println!("Code {code} — tap Allow on the phone if it matches.");
-    match control.receive().expect("pairing reply failed") {
+    let reply = control
+        .receive()
+        .unwrap_or_else(|error| fail(format!("Pairing reply failed: {error}")));
+    match reply {
         Some(Control::Accept) => println!("Allowed. Measuring link..."),
         _ => {
             eprintln!("Pairing rejected or timed out.");
@@ -119,12 +206,13 @@ fn connect(args: &[String]) {
         );
     }
 
-    let mut receiver = AudioReceiver::bind().expect("udp bind failed");
+    let mut receiver = AudioReceiver::bind()
+        .unwrap_or_else(|error| fail(format!("Could not open the audio port: {error}")));
     control
         .send(&Control::Start {
             udp_port: receiver.port(),
         })
-        .expect("start failed");
+        .unwrap_or_else(|error| fail(format!("Could not start the microphone: {error}")));
     report_capture(&mut control, one_way_ms);
     println!("Streaming {seconds}s of audio. Speak into the phone.");
 
@@ -137,17 +225,37 @@ fn connect(args: &[String]) {
 
     let mut pcm: Vec<u8> = Vec::new();
     let started = Instant::now();
-    let mut last_report = Instant::now();
-    receiver.run(&stop, |frame| {
-        if wav_path.is_some() {
-            pcm.extend_from_slice(frame);
-        }
-        if last_report.elapsed() >= Duration::from_secs(1) {
-            last_report = Instant::now();
-            print!("\r{:.0}s streaming...", started.elapsed().as_secs_f64());
+    let mut warned_no_audio = false;
+    // The seconds counter rides the stats snapshot, not frame
+    // arrival. When capture stalls on the phone, zero frames used
+    // to mean a frozen screen that looked like a hang; now the
+    // counter keeps moving and the missing audio is called out.
+    receiver.run_observed(
+        &stop,
+        Duration::from_secs(1),
+        |frame| {
+            if wav_path.is_some() {
+                pcm.extend_from_slice(frame);
+            }
+        },
+        |stats| {
+            print!(
+                "\r{:.0}s streaming... frames {}",
+                started.elapsed().as_secs_f64(),
+                stats.received
+            );
             let _ = std::io::stdout().flush();
-        }
-    });
+            if stats.received == 0
+                && !warned_no_audio
+                && started.elapsed() >= Duration::from_secs(3)
+            {
+                warned_no_audio = true;
+                println!(
+                    "\nNo audio frames yet. The phone should fall back                      to AudioRecord on its own; check its screen for                      the engine note, and that mic permission is on."
+                );
+            }
+        },
+    );
 
     let _ = control.send(&Control::Stop);
     let stats = receiver.stats();
@@ -160,7 +268,8 @@ fn connect(args: &[String]) {
         stats.jitter_us / 1000.0
     );
     if let Some(path) = wav_path {
-        std::fs::write(&path, sout_audio::wav_bytes(&pcm)).expect("wav write failed");
+        std::fs::write(&path, sout_audio::wav_bytes(&pcm))
+            .unwrap_or_else(|error| fail(format!("Could not write {path}: {error}")));
         println!("Wrote {path}");
     }
 }
@@ -174,7 +283,9 @@ fn connect(args: &[String]) {
 /// summing the known stages is the honest approximation, and it is
 /// what before/after comparisons on the same phone should use.
 fn report_capture(control: &mut ControlChannel, one_way_ms: Option<f64>) {
-    let _ = control.set_read_timeout(Some(Duration::from_secs(1)));
+    let _ = // The phone now proves its capture engine sends frames before
+    // replying, which can take a moment when AAudio falls back.
+    control.set_read_timeout(Some(Duration::from_secs(3)));
     let message = control.receive().ok().flatten();
     let _ = control.set_read_timeout(None);
     let Some(Control::Streaming {
@@ -211,5 +322,25 @@ fn report_capture(control: &mut ControlChannel, one_way_ms: Option<f64>) {
             "Estimated capture delay ≈ {:.1} ms (buffer {capture_ms:.1} + frame {frame_ms:.0})",
             capture_ms + frame_ms
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The failure seen on the target phone: a second connect right
+    // after a session timed out and the CLI panicked. The hint for
+    // that case must point at the phone, not at the program.
+    #[test]
+    fn timeout_hint_names_the_phone_step() {
+        let error = std::io::Error::from(ErrorKind::TimedOut);
+        assert!(connect_hint(&error).contains("Start advertising"));
+    }
+
+    #[test]
+    fn refused_hint_names_the_restart_step() {
+        let error = std::io::Error::from(ErrorKind::ConnectionRefused);
+        assert!(connect_hint(&error).contains("Start advertising again"));
     }
 }
