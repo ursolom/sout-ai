@@ -273,8 +273,6 @@ class MainActivity : Activity() {
             "تحدث بوضوح. صوتك بيتبعت للكمبيوتر دلوقتي.")
     }
 
-    private fun setStatus(text: String) = runOnUiThread { status.text = text }
-
     override fun onDestroy() {
         alive = false
         stopLink()
