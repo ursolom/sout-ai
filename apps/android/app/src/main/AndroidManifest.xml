@@ -9,6 +9,7 @@
 
     <application
         android:label="SŌT"
+        android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="true">
         <activity
