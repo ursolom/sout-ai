@@ -25,6 +25,10 @@ struct LiveStats {
     // Voice level 0..1000, sampled from every tenth frame so the
     // meter costs one RMS pass per 100 ms, not per frame.
     level_milli: AtomicU32,
+    // Unix seconds when streaming started; 0 while idle. The UI
+    // timer turns it into the elapsed clock, so no thread sleeps
+    // just to count seconds.
+    started_at: AtomicU64,
 }
 
 /// Everything the window callbacks share. Phones live behind a mutex
@@ -126,6 +130,15 @@ pub fn run() {
                     .into(),
                 );
                 window.set_level(live.level_milli.load(Ordering::Relaxed) as f32 / 1000.0);
+                let started = live.started_at.load(Ordering::Relaxed);
+                if started > 0 {
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(started);
+                    let secs = now.saturating_sub(started);
+                    window.set_elapsed(format!("{:02}:{:02}", secs / 60, secs % 60).into());
+                }
             }
         });
     }
@@ -136,7 +149,7 @@ pub fn run() {
 
 /// Browses for phones and swaps the list in when done.
 fn start_discovery(weak: &slint::Weak<MainWindow>, state: &Arc<AppState>) {
-    set_screen(weak, "discovering", "بنبحث عن موبايلك على الشبكة…");
+    set_screen(weak, "discovering", "جارٍ البحث عن موبايلك على الشبكة");
     let weak = weak.clone();
     let state = state.clone();
     std::thread::spawn(move || match discover(Duration::from_secs(4)) {
@@ -156,9 +169,9 @@ fn start_discovery(weak: &slint::Weak<MainWindow>, state: &Arc<AppState>) {
                 window.set_phones(ModelRc::new(VecModel::from(rows)));
                 window.set_screen("phones".into());
                 window.set_status_line(if count == 0 {
-                    "مفيش موبايل ظاهر دلوقتي".into()
+                    "الهاتف غير متصل".into()
                 } else {
-                    "اختر موبايلك عشان نبدأ".into()
+                    "اختر موبايلك للبدء".into()
                 });
             });
         }
@@ -193,7 +206,7 @@ fn session(
             window.set_pair_code(code.into());
             window.set_phone_name(name.into());
             window.set_screen("connecting".into());
-            window.set_status_line("بنتصل بالموبايل…".into());
+            window.set_status_line("بانتظار الموافقة".into());
         });
     }
 
@@ -246,12 +259,19 @@ fn session(
     state.live.lost.store(0, Ordering::Relaxed);
     state.live.jitter_us.store(0, Ordering::Relaxed);
     state.live.level_milli.store(0, Ordering::Relaxed);
+    state.live.started_at.store(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        Ordering::Relaxed,
+    );
 
     {
         let name = phone.name.clone();
         let _ = weak.upgrade_in_event_loop(move |window| {
             window.set_screen("streaming".into());
-            window.set_status_line(format!("متصل بـ {name} · اتكلم، صوتك واصل").into());
+            window.set_status_line(format!("متصل بـ {name}").into());
             window.set_stat_rtt(rtt_line.into());
             window.set_stat_latency(latency_line.into());
             window.set_capture_line(capture_line.into());
@@ -281,6 +301,7 @@ fn session(
         },
     );
 
+    state.live.started_at.store(0, Ordering::Relaxed);
     let _ = control.send(&Control::Stop);
     if let Ok(mut slot) = state.stop.lock() {
         *slot = None;
@@ -366,7 +387,7 @@ fn set_screen(weak: &slint::Weak<MainWindow>, screen: &str, status: &str) {
 fn show_error(weak: &slint::Weak<MainWindow>, message: String) {
     let _ = weak.upgrade_in_event_loop(move |window| {
         window.set_screen("error".into());
-        window.set_status_line("حصلت مشكلة".into());
+        window.set_status_line("حدث خطأ".into());
         window.set_error_line(message.into());
     });
 }

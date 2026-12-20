@@ -1,47 +1,69 @@
-// SŌT desktop window.
+// SŌT desktop window — Quiet Precision identity.
 //
-// Design rules, kept deliberately strict:
-// - One neutral dark surface, one teal accent. Nothing else colored.
-// - Glass is only for the floating header pill and the stop control;
-//   content sits on a stable, readable surface underneath.
-// - The specular rim is a single light edge along the top of glass
-//   elements, the way real glass catches light. No gradients, no
-//   decorative blobs, no repeated glass cards.
-// - Arabic and English share the window. Labels pair both languages
-//   so neither reads as an afterthought.
+// Rules, kept deliberately strict:
+// - Dark neutral base #0D1213, one teal accent #14B8A6. Amber means
+//   waiting, red means error; color is state, never decoration.
+// - Glass only where something floats: the header bar and the
+//   dictation pill. Content sits on a flat, stable surface.
+// - Arabic leads. English appears only where it is the precise term
+//   (RTT, jitter), isolated so BiDi order never breaks.
+// - One focal element per state, generous negative space, and no
+//   decorative background. If it does not inform or act, it is cut.
 
 export struct PhoneRow {
     name: string,
     detail: string,
 }
 
+// Design tokens, named once so every state stays in the identity.
+global Tokens {
+    out property <color> base: #0d1213;
+    out property <color> surface: #12181a;
+    out property <color> raised: #ffffff0a;
+    out property <color> rim: #ffffff1a;
+    out property <color> specular: #ffffff40;
+    out property <color> text: #eef4f3;
+    out property <color> muted: #93a3a5;
+    out property <color> faint: #5f6f72;
+    out property <color> teal: #14b8a6;
+    out property <color> amber: #f59e0b;
+    out property <color> red: #ef4444;
+}
+
 // The wave mark: five bars, like a voice level frozen mid-word.
-// Drawn, not an image, so it stays crisp at any DPI and costs nothing.
+// Drawn, not an image, so it stays crisp at any DPI and costs
+// nothing. `level` (0..1) makes it breathe with the real mic.
 component WaveMark inherits Rectangle {
     in property <bool> live: false;
-    width: 30px;
-    height: 22px;
+    in property <float> level: 0;
+    in property <color> tint: Tokens.teal;
+    in property <float> scale: 1;
+    width: 36px * root.scale;
+    height: 26px * root.scale;
 
-    // Bar heights form a small wave; the middle bar carries the accent.
     for spec[index] in [
-        { x: 0px, h: 8px },
-        { x: 7px, h: 15px },
-        { x: 14px, h: 21px },
-        { x: 21px, h: 13px },
-        { x: 28px, h: 7px },
+        { x: 0px, h: 9px },
+        { x: 8px, h: 17px },
+        { x: 16px, h: 25px },
+        { x: 24px, h: 15px },
+        { x: 32px, h: 8px },
     ]: Rectangle {
-        x: spec.x;
-        y: (parent.height - spec.h) / 2;
-        width: 3px;
-        height: spec.h;
-        border-radius: 1.5px;
-        background: index == 2 || root.live ? #35c4b5 : #8a949e;
-        animate height { duration: 220ms; easing: ease-out; }
+        x: spec.x * root.scale;
+        // While listening the bars scale with the voice; at rest
+        // only the middle bar carries the accent.
+        height: root.live
+            ? spec.h * root.scale * (0.45 + 0.55 * clamp(root.level, 0, 1))
+            : spec.h * root.scale;
+        y: (parent.height - self.height) / 2;
+        width: 3.5px * root.scale;
+        border-radius: 2px;
+        background: root.live || index == 2 ? root.tint : Tokens.faint;
+        animate height { duration: 110ms; easing: ease-out; }
     }
 }
 
-// One statistic: small label above, tabular value below. The grid of
-// these is plain text on the stable surface, never glass cards.
+// One statistic: small label above, tabular value below. Plain
+// text on the stable surface, never a glass card.
 component Stat inherits VerticalLayout {
     in property <string> label;
     in property <string> value;
@@ -50,24 +72,59 @@ component Stat inherits VerticalLayout {
     Text {
         text: root.label;
         font-size: 11px;
-        color: #8a949e;
+        color: Tokens.faint;
+        horizontal-alignment: right;
     }
     Text {
         text: root.value;
-        font-size: 19px;
+        font-size: 18px;
         font-weight: 600;
-        color: #eef2f4;
+        color: Tokens.text;
+        horizontal-alignment: right;
+    }
+}
+
+// A state dot plus its word. The dot color is the state; the word
+// says it in Arabic so color is never the only signal.
+component StateChip inherits Rectangle {
+    in property <string> label;
+    in property <color> tint;
+    height: 30px;
+    border-radius: 15px;
+    background: #ffffff08;
+    border-width: 1px;
+    border-color: Tokens.rim;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
+        alignment: center;
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: root.tint;
+        }
+        Text {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 600;
+            color: Tokens.text;
+            vertical-alignment: center;
+        }
     }
 }
 
 export component MainWindow inherits Window {
-    title: "SŌT";
+    title: "SŌT — صوت";
     preferred-width: 430px;
     preferred-height: 640px;
     min-width: 380px;
     min-height: 540px;
     // Frameless and transparent: the rounded surface below is the
-    // window. The header pill drags it; buttons close/minimize.
+    // window. The header drags it; quiet buttons close/minimize.
     no-frame: true;
     background: transparent;
     default-font-family: "Segoe UI";
@@ -80,13 +137,14 @@ export component MainWindow inherits Window {
     in property <string> pair-code: "";
     in property <string> phone-name: "";
     in property <string> error-line: "";
-    // Live link numbers, refreshed a few times per second from Rust.
+    in property <string> elapsed: "00:00";
+    // Live link numbers, refreshed a few times per second.
     in property <string> stat-rtt: "—";
     in property <string> stat-jitter: "—";
     in property <string> stat-lost: "—";
     in property <string> stat-latency: "—";
     in property <string> capture-line: "";
-    // Voice level 0..1 for the meter; updated on a UI timer.
+    // Voice level 0..1 from the real mic; drives mark and meter.
     in property <float> level: 0;
 
     callback refresh();
@@ -95,42 +153,42 @@ export component MainWindow inherits Window {
     callback close-window();
     callback minimize-window();
 
-    // The stable surface. Slightly translucent so the desktop shows
-    // through a little, opaque enough that text never fights it.
+    // The stable surface: flat, opaque, readable. No waves, no
+    // gradient wash behind content.
     Rectangle {
         border-radius: 22px;
-        background: #14181cd9;
+        background: Tokens.base;
         border-width: 1px;
-        border-color: #ffffff14;
+        border-color: Tokens.rim;
 
         // Specular top edge: one bright hairline where light lands.
         Rectangle {
-            x: 22px;
+            x: 24px;
             y: 0px;
-            width: parent.width - 44px;
+            width: parent.width - 48px;
             height: 1px;
-            background: #ffffff38;
+            background: Tokens.specular;
         }
 
         VerticalLayout {
-            padding: 18px;
-            spacing: 16px;
+            padding: 20px;
+            spacing: 18px;
 
-            // Floating glass header: the only glass in the window,
-            // because it is the only element that floats.
+            // Header: brand right (RTL start), window controls left.
+            // This bar floats, so this bar is glass.
             Rectangle {
-                height: 58px;
+                height: 60px;
                 border-radius: 18px;
-                background: #ffffff0d;
+                background: #ffffff0a;
                 border-width: 1px;
-                border-color: #ffffff1f;
+                border-color: Tokens.rim;
 
                 Rectangle {
                     x: 18px;
                     y: 0px;
                     width: parent.width - 36px;
                     height: 1px;
-                    background: #ffffff45;
+                    background: Tokens.specular;
                 }
 
                 // Dragging the header moves the frameless window.
@@ -144,87 +202,109 @@ export component MainWindow inherits Window {
                 }
 
                 HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 10px;
+                    padding-left: 10px;
+                    padding-right: 16px;
                     spacing: 12px;
-                    alignment: stretch;
-
-                    WaveMark {
-                        y: (parent.height - self.height) / 2;
-                        live: root.screen == "streaming";
-                    }
-
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 0px;
-                        Text {
-                            text: "SŌT";
-                            font-size: 19px;
-                            font-weight: 700;
-                            color: #eef2f4;
-                        }
-                        Text {
-                            text: "صوتك، على جهازك";
-                            font-size: 11px;
-                            color: #8a949e;
-                        }
-                    }
-
-                    Rectangle { horizontal-stretch: 1; }
 
                     // Window controls stay quiet until hovered.
-                    for label[index] in ["—", "✕"]: Rectangle {
+                    for label[index] in ["✕", "—"]: Rectangle {
                         width: 34px;
                         height: 34px;
                         y: (parent.height - self.height) / 2;
                         border-radius: 10px;
-                        background: touch.has-hover ? #ffffff14 : transparent;
+                        background: touch.has-hover ? #ffffff12 : transparent;
                         Text {
                             text: label;
                             font-size: 13px;
-                            color: #c6ced6;
+                            color: Tokens.muted;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
                         touch := TouchArea {
                             clicked => {
                                 if (index == 0) {
-                                    root.minimize-window();
-                                } else {
                                     root.close-window();
+                                } else {
+                                    root.minimize-window();
                                 }
                             }
                         }
                     }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 0px;
+                        Text {
+                            text: "صوت";
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: Tokens.text;
+                            horizontal-alignment: right;
+                        }
+                        Text {
+                            text: "SŌT · اكتب بصوتك";
+                            font-size: 11px;
+                            color: Tokens.muted;
+                            horizontal-alignment: right;
+                        }
+                    }
+
+                    WaveMark {
+                        y: (parent.height - self.height) / 2;
+                        live: root.screen == "streaming";
+                        level: root.level;
+                        tint: root.screen == "connecting" ? Tokens.amber
+                            : root.screen == "error" ? Tokens.red
+                            : Tokens.teal;
+                    }
                 }
             }
 
-            // Status line: one sentence, both languages where it helps.
+            // The one status sentence, Arabic first, right aligned.
             Text {
                 text: root.status-line;
-                font-size: 14px;
-                color: #c6ced6;
+                font-size: 15px;
+                font-weight: 600;
+                color: Tokens.text;
+                horizontal-alignment: right;
                 wrap: word-wrap;
             }
 
-            // Phone list. Rows are plain surfaces with a hairline
-            // divider; the accent appears only on hover/selection.
+            // Discovery / phone list. Rows are flat surfaces; the
+            // accent appears only on hover, where the action is.
             if root.screen == "phones" || root.screen == "discovering": VerticalLayout {
-                spacing: 8px;
+                spacing: 10px;
                 vertical-stretch: 1;
                 alignment: start;
 
+                if root.screen == "discovering": HorizontalLayout {
+                    alignment: end;
+                    StateChip { label: "جارٍ البحث عن موبايلك"; tint: Tokens.amber; }
+                }
+
                 for phone[index] in root.phones: Rectangle {
-                    height: 62px;
-                    border-radius: 14px;
-                    background: row-touch.has-hover ? #ffffff10 : #ffffff07;
+                    height: 66px;
+                    border-radius: 16px;
+                    background: row-touch.has-hover ? #ffffff0f : Tokens.raised;
                     border-width: 1px;
-                    border-color: row-touch.has-hover ? #35c4b555 : #ffffff0d;
+                    border-color: row-touch.has-hover ? #14b8a666 : Tokens.rim;
 
                     HorizontalLayout {
                         padding-left: 16px;
                         padding-right: 16px;
                         spacing: 12px;
+
+                        Text {
+                            text: "اتصال";
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: Tokens.teal;
+                            vertical-alignment: center;
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
 
                         VerticalLayout {
                             alignment: center;
@@ -233,23 +313,23 @@ export component MainWindow inherits Window {
                                 text: phone.name;
                                 font-size: 16px;
                                 font-weight: 600;
-                                color: #eef2f4;
+                                color: Tokens.text;
+                                horizontal-alignment: right;
                             }
                             Text {
                                 text: phone.detail;
                                 font-size: 11px;
-                                color: #8a949e;
+                                color: Tokens.muted;
+                                horizontal-alignment: right;
                             }
                         }
 
-                        Rectangle { horizontal-stretch: 1; }
-
-                        Text {
-                            text: "اتصال";
-                            font-size: 13px;
-                            font-weight: 600;
-                            color: #35c4b5;
-                            vertical-alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 4px;
+                            background: Tokens.teal;
                         }
                     }
 
@@ -258,127 +338,186 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if root.phones.length == 0 && root.screen == "phones": Text {
-                    text: "لا يوجد موبايل على الشبكة. افتح SŌT على الموبايل ودوس Start advertising، وتأكد إن الجهازين على نفس الواي فاي.";
-                    font-size: 13px;
-                    color: #8a949e;
-                    wrap: word-wrap;
+                if root.phones.length == 0 && root.screen == "phones": VerticalLayout {
+                    spacing: 10px;
+                    alignment: center;
+                    vertical-stretch: 1;
+                    Text {
+                        text: "الهاتف غير متصل";
+                        font-size: 24px;
+                        font-weight: 700;
+                        color: Tokens.text;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "افتح صوت على موبايلك ودوس «ابدأ الإعلان عن الموبايل»، وتأكد إن الجهازين على نفس شبكة الواي فاي.";
+                        font-size: 13px;
+                        color: Tokens.muted;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
                 }
             }
 
-            // Pairing: the comparison code is the whole screen. Big,
-            // spaced digits the user can check against the phone.
+            // Approval: the comparison code is the whole screen.
+            // Amber says waiting; the code is compared, never typed.
             if root.screen == "connecting": VerticalLayout {
-                spacing: 10px;
+                spacing: 14px;
                 vertical-stretch: 1;
                 alignment: center;
 
+                HorizontalLayout {
+                    alignment: center;
+                    StateChip { label: "بانتظار الموافقة على الموبايل"; tint: Tokens.amber; }
+                }
                 Text {
                     text: root.pair-code;
-                    font-size: 52px;
+                    font-size: 56px;
                     font-weight: 700;
-                    letter-spacing: 10px;
-                    color: #eef2f4;
+                    letter-spacing: 12px;
+                    color: Tokens.text;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: "لو الكود ده نفس اللي على " + root.phone-name + "، دوس Allow على الموبايل.";
+                    text: "قارن الكود ده باللي ظاهر على " + root.phone-name + "، ولو متطابق دوس «موافقة» على الموبايل.";
                     font-size: 14px;
-                    color: #c6ced6;
+                    color: Tokens.muted;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
-                Text {
-                    text: "Waiting for Allow on the phone…";
-                    font-size: 12px;
-                    color: #8a949e;
-                    horizontal-alignment: center;
-                }
             }
 
-            // Streaming: level meter plus the four numbers that prove
-            // the link is fast. No charts, no decoration.
+            // Listening: live wave and elapsed time lead; the four
+            // numbers that prove the link is fast stay secondary.
             if root.screen == "streaming": VerticalLayout {
                 spacing: 18px;
                 vertical-stretch: 1;
                 alignment: start;
 
+                HorizontalLayout {
+                    alignment: center;
+                    StateChip { label: "جارٍ الاستماع"; tint: Tokens.teal; }
+                }
+
+                HorizontalLayout {
+                    alignment: center;
+                    WaveMark {
+                        scale: 2;
+                        live: true;
+                        level: root.level;
+                    }
+                }
+
+                Text {
+                    text: root.elapsed;
+                    font-size: 30px;
+                    font-weight: 600;
+                    color: Tokens.text;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "تحدث بوضوح، صوتك واصل للكمبيوتر";
+                    font-size: 13px;
+                    color: Tokens.muted;
+                    horizontal-alignment: center;
+                }
+
                 // Level meter: one track, one accent fill.
                 Rectangle {
-                    height: 8px;
-                    border-radius: 4px;
+                    height: 6px;
+                    border-radius: 3px;
                     background: #ffffff12;
                     Rectangle {
-                        x: 0px;
+                        x: parent.width * (1 - clamp(root.level, 0, 1));
                         width: parent.width * clamp(root.level, 0, 1);
                         height: parent.height;
-                        border-radius: 4px;
-                        background: #35c4b5;
+                        border-radius: 3px;
+                        background: Tokens.teal;
                         animate width { duration: 90ms; easing: ease-out; }
+                        animate x { duration: 90ms; easing: ease-out; }
                     }
                 }
 
                 GridLayout {
-                    spacing: 18px;
+                    spacing: 16px;
                     Row {
-                        Stat { label: "زمن الوصول · mouth-to-PC"; value: root.stat-latency; }
-                        Stat { label: "الشبكة · RTT"; value: root.stat-rtt; }
+                        Stat { label: "زمن الوصول"; value: root.stat-latency; }
+                        Stat { label: "الشبكة RTT"; value: root.stat-rtt; }
                     }
                     Row {
-                        Stat { label: "الاهتزاز · jitter"; value: root.stat-jitter; }
-                        Stat { label: "الفقد · lost"; value: root.stat-lost; }
+                        Stat { label: "الاهتزاز jitter"; value: root.stat-jitter; }
+                        Stat { label: "الفقد"; value: root.stat-lost; }
                     }
                 }
 
                 Text {
                     text: root.capture-line;
-                    font-size: 12px;
-                    color: #8a949e;
+                    font-size: 11px;
+                    color: Tokens.faint;
+                    horizontal-alignment: right;
                     wrap: word-wrap;
                 }
             }
 
+            // Error: red is the state, the sentence is the way out.
             if root.screen == "error": VerticalLayout {
-                spacing: 10px;
+                spacing: 12px;
                 vertical-stretch: 1;
                 alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    StateChip { label: "حدث خطأ"; tint: Tokens.red; }
+                }
                 Text {
                     text: root.error-line;
                     font-size: 15px;
-                    color: #e8a09a;
+                    color: Tokens.text;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
             }
 
-            // Bottom action: one button, meaning depends on screen.
-            // Glass again, because it floats over the content edge.
+            // The floating dictation pill: glass, one action, meaning
+            // follows the state. Stop is teal-filled while listening
+            // so the way out is never in doubt.
             Rectangle {
-                height: 52px;
-                border-radius: 16px;
+                height: 54px;
+                border-radius: 27px;
                 background: root.screen == "streaming"
-                    ? (action-touch.has-hover ? #35c4b5e6 : #35c4b5cc)
-                    : (action-touch.has-hover ? #ffffff16 : #ffffff0d);
+                    ? (action-touch.has-hover ? #14b8a6 : #14b8a6d9)
+                    : (action-touch.has-hover ? #ffffff14 : #ffffff0a);
                 border-width: 1px;
-                border-color: root.screen == "streaming" ? #ffffff33 : #ffffff1f;
+                border-color: root.screen == "streaming" ? #ffffff33 : Tokens.rim;
 
                 Rectangle {
-                    x: 16px;
+                    x: 20px;
                     y: 0px;
-                    width: parent.width - 32px;
+                    width: parent.width - 40px;
                     height: 1px;
-                    background: #ffffff45;
+                    background: Tokens.specular;
                 }
 
-                Text {
-                    text: root.screen == "streaming" ? "إيقاف · Stop"
-                        : root.screen == "discovering" ? "جارٍ البحث…"
-                        : "ابحث من جديد · Refresh";
-                    font-size: 15px;
-                    font-weight: 600;
-                    color: root.screen == "streaming" ? #06231f : #eef2f4;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Text {
+                        text: root.screen == "streaming" ? "إيقاف الإملاء"
+                            : root.screen == "discovering" ? "جارٍ البحث…"
+                            : root.screen == "connecting" ? "في انتظار موافقتك على الموبايل"
+                            : "ابحث عن الموبايل من جديد";
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: root.screen == "streaming" ? #04231f : Tokens.text;
+                        vertical-alignment: center;
+                    }
+                    if root.screen == "streaming": Rectangle {
+                        width: 12px;
+                        height: 12px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 3px;
+                        background: #04231f;
+                    }
                 }
 
                 action-touch := TouchArea {
