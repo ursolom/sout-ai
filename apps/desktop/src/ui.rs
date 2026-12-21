@@ -390,7 +390,7 @@ fn tray_status(window: &MainWindow) -> String {
 /// One-time explanation when the window first closes to the
 /// tray, through Windows' own notification surface. Background
 /// behavior must never be a surprise.
-#[cfg(windows)]
+#[cfg(any())]
 fn notify_background() {
     let _ = notify_rust::Notification::new()
         .appname("SŌT — صوت")
@@ -399,14 +399,14 @@ fn notify_background() {
         .show();
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any()))]
 fn notify_background() {}
 
 /// System tray presence, Windows only. The menu is Arabic like
 /// the rest of the product: open, live status, stop the mic,
 /// quit for real. Events are polled from the UI timer; the
 /// tray thread only forwards clicks through channels.
-#[cfg(windows)]
+#[cfg(any())]
 mod tray {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{
@@ -534,7 +534,7 @@ mod tray {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any()))]
 mod tray {
     #[allow(dead_code)]
     pub enum TrayAction {
