@@ -170,6 +170,19 @@ pub enum PairError {
 /// the first moment the UI may say the request reached the phone.
 /// Deadlines are parameters so tests run in milliseconds while
 /// production waits seconds for the ack and a minute for Allow.
+/// A read deadline expiring, however the platform spells it.
+/// Windows sockets report WSAETIMEDOUT (10060) or WSAEWOULDBLOCK
+/// (10035) for SO_RCVTIMEO expiry, and not every Rust version
+/// maps both onto TimedOut/WouldBlock, so check the raw code too.
+/// Without this, a phone that never acks reads as a generic I/O
+/// failure on Windows instead of the named NoAck stage.
+fn is_timeout(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    ) || matches!(error.raw_os_error(), Some(10035 | 10060))
+}
+
 pub fn pair(
     control: &mut ControlChannel,
     pc_name: &str,
@@ -196,14 +209,7 @@ pub fn pair(
         Ok(Some(Control::Accept)) => return Ok(()),
         Ok(Some(Control::Reject)) => return Err(PairError::Rejected),
         Ok(_) => return Err(PairError::NoAck),
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-            ) =>
-        {
-            return Err(PairError::NoAck)
-        }
+        Err(error) if is_timeout(&error) => return Err(PairError::NoAck),
         Err(error) => return Err(PairError::Io(error)),
     }
     let _ = control.set_read_timeout(Some(approval_wait));
@@ -216,14 +222,7 @@ pub fn pair(
             std::io::ErrorKind::UnexpectedEof,
             "phone closed control channel during pairing",
         ))),
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-            ) =>
-        {
-            Err(PairError::ApprovalTimeout)
-        }
+        Err(error) if is_timeout(&error) => Err(PairError::ApprovalTimeout),
         Err(error) => Err(PairError::Io(error)),
     }
 }
@@ -471,7 +470,7 @@ mod tests {
         ));
         assert!(matches!(
             pair_with(vec!["HELLO_ACK\t2\n"]),
-            Err(PairError::ApprovalTimeout)
+            Err(PairError::ApprovalTimeout),
         ));
     }
 
