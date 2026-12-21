@@ -1,98 +1,83 @@
 // SŌT desktop window — Quiet Precision identity.
 //
 // Rules, kept deliberately strict:
-// - Dark neutral base #0D1213, one teal accent #14B8A6. Amber means
-//   waiting, red means error; color is state, never decoration.
+// - Dark neutral base, one teal accent. Amber means waiting, red
+//   means error; color is state, never decoration.
 // - Glass only where something floats: the header bar and the
-//   dictation pill. Content sits on a flat, stable surface.
-// - Arabic leads. English appears only where it is the precise term
-//   (RTT, jitter), isolated so BiDi order never breaks.
-// - One focal element per state, generous negative space, and no
-//   decorative background. If it does not inform or act, it is cut.
+//   action pill. Content sits on a flat, stable surface.
+// - Arabic leads and reads right to left. English appears only
+//   where it is the precise term (RTT, jitter, CABLE Output),
+//   isolated in Rust so BiDi order never breaks.
+// - Every screen answers three questions in order: what state am
+//   I in, what do I do next, and only then the numbers.
 // - Icons are Lucide SVGs, never text glyphs. Motion is physical
-//   and quiet: hover, press, state color, and the live wave only.
+//   and quiet: hover, press, state color, progress, live wave.
 
 import { IconDisplay, IconSet } from "@lucide";
 
-export struct PhoneRow {
-    name: string,
-    detail: string,
-}
-
 // Design tokens, named once so every state stays in the identity.
+// Values follow the product spec palette; text colors are picked
+// for AA contrast on the base surface, not for looks alone.
 global Tokens {
     out property <color> base: #0d1213;
-    out property <color> surface: #12181a;
-    out property <color> raised: #ffffff0a;
+    out property <color> surface: #151c1d;
+    out property <color> raised: #202929;
     out property <color> rim: #ffffff1a;
+    out property <color> border: #303b39;
     out property <color> specular: #ffffff40;
-    out property <color> text: #eef4f3;
-    out property <color> muted: #93a3a5;
-    out property <color> faint: #5f6f72;
+    out property <color> text: #f2f5f3;
+    out property <color> muted: #a2aea9;
+    out property <color> faint: #7e8a85;
     out property <color> teal: #14b8a6;
-    out property <color> amber: #f59e0b;
-    out property <color> red: #ef4444;
+    out property <color> teal-surface: #17302d;
+    out property <color> amber: #e5b35e;
+    out property <color> amber-surface: #342a1b;
+    out property <color> red: #e45e5e;
+    out property <color> red-surface: #351d1e;
 }
 
-// The wave mark: five bars, like a voice level frozen mid-word.
-// Drawn, not an image, so it stays crisp at any DPI and costs
-// nothing. `level` (0..1) makes it breathe with the real mic.
+// The wave mark: five bars in the logo's fixed ratio, like a voice
+// level frozen mid-word. Drawn, not an image, so it stays crisp at
+// any DPI and costs nothing. `level` (0..1) is the real mic level;
+// at rest only the middle bar carries the accent.
 component WaveMark inherits Rectangle {
     in property <bool> live: false;
     in property <float> level: 0;
     in property <color> tint: Tokens.teal;
     in property <float> scale: 1;
-    width: 36px * root.scale;
-    height: 26px * root.scale;
+    width: 40px * root.scale;
+    height: 28px * root.scale;
 
     for spec[index] in [
-        { x: 0px, h: 9px },
-        { x: 8px, h: 17px },
-        { x: 16px, h: 25px },
-        { x: 24px, h: 15px },
-        { x: 32px, h: 8px },
+        { x: 0px, h: 6px, f: 0.55 },
+        { x: 9px, h: 17px, f: 0.85 },
+        { x: 18px, h: 28px, f: 1.0 },
+        { x: 27px, h: 17px, f: 0.85 },
+        { x: 36px, h: 6px, f: 0.55 },
     ]: Rectangle {
         x: spec.x * root.scale;
-        // While listening the bars scale with the voice; at rest
-        // only the middle bar carries the accent.
+        // While listening each bar follows the voice envelope; the
+        // outer bars move less, so the mark keeps its silhouette.
         height: root.live
-            ? spec.h * root.scale * (0.45 + 0.55 * clamp(root.level, 0, 1))
+            ? spec.h * root.scale
+                * (0.30 + 0.70 * clamp(root.level, 0, 1) * spec.f)
             : spec.h * root.scale;
         y: (parent.height - self.height) / 2;
-        width: 3.5px * root.scale;
-        border-radius: 2px;
+        width: 4px * root.scale;
+        border-radius: 2px * root.scale;
         background: root.live || index == 2 ? root.tint : Tokens.faint;
         animate height { duration: 110ms; easing: ease-out; }
-    }
-}
-
-// One statistic: small label above, tabular value below. Plain
-// text on the stable surface, never a glass card.
-component Stat inherits VerticalLayout {
-    in property <string> label;
-    in property <string> value;
-    spacing: 2px;
-
-    Text {
-        text: root.label;
-        font-size: 11px;
-        color: Tokens.faint;
-        horizontal-alignment: right;
-    }
-    Text {
-        text: root.value;
-        font-size: 18px;
-        font-weight: 600;
-        color: Tokens.text;
-        horizontal-alignment: right;
+        animate background { duration: 180ms; easing: ease-out; }
     }
 }
 
 // A state dot plus its word. The dot color is the state; the word
-// says it in Arabic so color is never the only signal.
+// says it in Arabic so color is never the only signal. The dot
+// breathes only while something is genuinely pending or live.
 component StateChip inherits Rectangle {
     in property <string> label;
     in property <color> tint;
+    in property <bool> pulse: false;
     height: 30px;
     border-radius: 15px;
     background: #ffffff08;
@@ -110,7 +95,9 @@ component StateChip inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: 4px;
             background: root.tint;
-            opacity: 0.65 + 0.35 * sin(animation-tick() / 1ms * 0.36deg);
+            opacity: root.pulse
+                ? 0.55 + 0.45 * sin(animation-tick() / 1ms * 0.36deg)
+                : 1;
         }
         Text {
             text: root.label;
@@ -122,12 +109,76 @@ component StateChip inherits Rectangle {
     }
 }
 
+// One statistic: small label above, tabular value below. Plain
+// text on the stable surface, never a glass card.
+component Stat inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 3px;
+
+    Text {
+        text: root.label;
+        font-size: 11.5px;
+        color: Tokens.muted;
+        horizontal-alignment: right;
+    }
+    Text {
+        text: root.value;
+        font-size: 19px;
+        font-weight: 600;
+        color: Tokens.text;
+        horizontal-alignment: right;
+    }
+}
+
+// A numbered step for empty and guidance states: the fix is a
+// short checklist the eye can finish, not a paragraph to parse.
+component StepRow inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> text;
+    spacing: 12px;
+
+    Text {
+        text: root.text;
+        font-size: 13.5px;
+        color: Tokens.text;
+        horizontal-alignment: right;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    Rectangle {
+        width: 26px;
+        height: 26px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 13px;
+        background: Tokens.teal-surface;
+        border-width: 1px;
+        border-color: #14b8a655;
+        Text {
+            text: root.number;
+            font-size: 12px;
+            font-weight: 700;
+            color: Tokens.teal;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width;
+            height: parent.height;
+        }
+    }
+}
+
+export struct PhoneRow {
+    name: string,
+    detail: string,
+}
+
 export component MainWindow inherits Window {
     title: "SŌT — صوت";
-    preferred-width: 404px;
-    preferred-height: 584px;
-    min-width: 368px;
-    min-height: 516px;
+    preferred-width: 420px;
+    preferred-height: 640px;
+    min-width: 380px;
+    min-height: 560px;
     // Frameless and transparent: the rounded surface below is the
     // window. The header drags it; quiet buttons close/minimize.
     no-frame: true;
@@ -135,13 +186,17 @@ export component MainWindow inherits Window {
     default-font-family: "Segoe UI";
 
     // Screen state, driven from Rust: "discovering", "phones",
-    // "connecting", "streaming", or "error".
+    // "connecting", "streaming", "stopping", or "error".
     in property <string> screen: "discovering";
     in property <[PhoneRow]> phones;
+    // The state sentence and its one-line explanation. Together
+    // they are the screen's title block; content never repeats it.
     in property <string> status-line: "";
+    in property <string> sub-line: "";
     in property <string> pair-code: "";
     in property <string> phone-name: "";
     in property <string> error-line: "";
+    in property <string> error-hint: "";
     in property <string> elapsed: "00:00";
     // Live link numbers, refreshed a few times per second.
     in property <string> stat-rtt: "—";
@@ -149,13 +204,23 @@ export component MainWindow inherits Window {
     in property <string> stat-lost: "—";
     in property <string> stat-latency: "—";
     in property <string> capture-line: "";
+    // Virtual microphone: "live", "not-default", or "missing",
+    // with the sentence and the fix kept apart so the fix can be
+    // quieter than the state.
+    in property <string> mic-state: "missing";
     in property <string> mic-line: "";
+    in property <string> mic-hint: "";
+    // True when streaming but no frame has arrived yet: silence
+    // with a reason beats silence that looks like a hang.
+    in property <bool> no-audio: false;
     // Voice level 0..1 from the real mic; drives mark and meter.
     in property <float> level: 0;
 
     callback refresh();
     callback connect(int);
     callback stop-stream();
+    callback cancel-connect();
+    callback cancel-discovery();
     callback close-window();
     callback minimize-window();
 
@@ -178,12 +243,12 @@ export component MainWindow inherits Window {
 
         VerticalLayout {
             padding: 16px;
-            spacing: 14px;
+            spacing: 16px;
 
             // Header: brand right (RTL start), window controls left.
             // This bar floats, so this bar is glass.
             Rectangle {
-                height: 56px;
+                height: 58px;
                 border-radius: 18px;
                 background: #ffffff0a;
                 border-width: 1px;
@@ -208,32 +273,38 @@ export component MainWindow inherits Window {
                 }
 
                 HorizontalLayout {
-                    padding-left: 10px;
+                    padding-left: 8px;
                     padding-right: 16px;
                     spacing: 12px;
 
-                    // Window controls stay quiet until hovered.
+                    // Window controls stay quiet until hovered;
+                    // close alone warms up, because it is final.
                     for label[index] in [0, 1]: Rectangle {
-                        width: 34px;
-                        height: 34px;
+                        width: 40px;
+                        height: 40px;
                         y: (parent.height - self.height) / 2;
-                        border-radius: 10px;
-                        background: touch.pressed ? #ffffff1f
-                            : touch.has-hover ? #ffffff12 : transparent;
+                        border-radius: 12px;
+                        background: touch.pressed
+                            ? (index == 0 ? Tokens.red-surface : #ffffff1f)
+                            : touch.has-hover
+                                ? (index == 0 ? Tokens.red-surface : #ffffff12)
+                                : transparent;
                         animate background { duration: 140ms; easing: ease-out; }
                         if index == 0: IconDisplay { icon: IconSet.X;
-                            size: 16px;
+                            size: 17px;
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
-                            stroke: touch.has-hover ? Tokens.text : Tokens.muted;
+                            stroke: touch.has-hover ? Tokens.red : Tokens.muted;
                         }
                         if index == 1: IconDisplay { icon: IconSet.Minus;
-                            size: 16px;
+                            size: 17px;
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
                             stroke: touch.has-hover ? Tokens.text : Tokens.muted;
                         }
                         touch := TouchArea {
+                            accessible-role: button;
+                            accessible-label: index == 0 ? "إغلاق" : "تصغير";
                             clicked => {
                                 if (index == 0) {
                                     root.close-window();
@@ -268,84 +339,154 @@ export component MainWindow inherits Window {
                         y: (parent.height - self.height) / 2;
                         live: root.screen == "streaming";
                         level: root.level;
-                        tint: root.screen == "connecting" ? Tokens.amber
+                        tint: root.screen == "connecting"
+                                || root.screen == "discovering"
+                                || root.screen == "stopping"
+                            ? Tokens.amber
                             : root.screen == "error" ? Tokens.red
                             : Tokens.teal;
                     }
                 }
             }
 
-            // The one status sentence, Arabic first, right aligned.
-            Text {
-                text: root.status-line;
-                font-size: 15px;
-                font-weight: 600;
-                color: Tokens.text;
-                horizontal-alignment: right;
-                wrap: word-wrap;
+            // Title block: state chip, state sentence, one-line
+            // explanation. This is the largest thing on screen
+            // after the one element each state is about.
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    alignment: end;
+                    StateChip {
+                        label: root.screen == "discovering" ? "جارٍ البحث"
+                            : root.screen == "phones"
+                                ? (root.phones.length == 0
+                                    ? "غير متصل" : "جاهز للاتصال")
+                            : root.screen == "connecting" ? "بانتظار الموافقة"
+                            : root.screen == "streaming" ? "جارٍ الاستماع"
+                            : root.screen == "stopping" ? "جارٍ الإيقاف"
+                            : "حدث خطأ";
+                        tint: root.screen == "streaming" ? Tokens.teal
+                            : root.screen == "error" ? Tokens.red
+                            : root.screen == "phones"
+                                && root.phones.length > 0 ? Tokens.teal
+                            : Tokens.amber;
+                        pulse: root.screen == "discovering"
+                            || root.screen == "connecting"
+                            || root.screen == "streaming"
+                            || root.screen == "stopping";
+                    }
+                }
+                Text {
+                    text: root.status-line;
+                    font-size: 24px;
+                    font-weight: 700;
+                    color: Tokens.text;
+                    horizontal-alignment: right;
+                    wrap: word-wrap;
+                }
+                if root.sub-line != "": Text {
+                    text: root.sub-line;
+                    font-size: 13.5px;
+                    color: Tokens.muted;
+                    horizontal-alignment: right;
+                    wrap: word-wrap;
+                }
             }
 
             // Discovery / phone list. Rows are flat surfaces; the
             // accent appears only on hover, where the action is.
-            if root.screen == "phones" || root.screen == "discovering": VerticalLayout {
-                spacing: 10px;
+            // Known phones stay tappable while a search runs, so
+            // waiting is never forced.
+            if root.screen == "phones" || root.screen == "discovering":
+            VerticalLayout {
+                spacing: 12px;
                 vertical-stretch: 1;
                 alignment: start;
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 180ms; easing: ease-out; }
 
-                if root.screen == "discovering": HorizontalLayout {
-                    alignment: end;
-                    StateChip { label: "جارٍ البحث عن موبايلك"; tint: Tokens.amber; }
+                if root.screen == "discovering": Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #ffffff10;
+                    clip: true;
+                    // One quiet segment sweeping right to left,
+                    // the reading direction. It says "working",
+                    // never a fake percentage.
+                    Rectangle {
+                        width: 96px;
+                        height: parent.height;
+                        border-radius: 2px;
+                        background: Tokens.amber;
+                        x: parent.width
+                            - mod(animation-tick() / 1ms, 1400) / 1400
+                                * (parent.width + 96px);
+                    }
                 }
 
                 for phone[index] in root.phones: Rectangle {
-                    height: 66px;
+                    height: 74px;
                     border-radius: 16px;
-                    background: row-touch.pressed ? #ffffff17
-                            : row-touch.has-hover ? #ffffff0f : Tokens.raised;
+                    background: row-touch.pressed ? Tokens.raised
+                            : row-touch.has-hover ? #ffffff0f
+                            : Tokens.surface;
                     animate background { duration: 140ms; easing: ease-out; }
                     animate border-color { duration: 140ms; easing: ease-out; }
                     border-width: 1px;
-                    border-color: row-touch.has-hover ? #14b8a666 : Tokens.rim;
+                    border-color: row-touch.has-hover
+                        ? #14b8a666 : Tokens.border;
 
                     HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
+                        padding-left: 14px;
+                        padding-right: 14px;
                         spacing: 12px;
 
-                        IconDisplay { icon: IconSet.ChevronLeft;
-                            size: 18px;
+                        Rectangle {
+                            width: 34px;
+                            height: 34px;
                             y: (parent.height - self.height) / 2;
-                            stroke: Tokens.teal;
+                            border-radius: 17px;
+                            background: row-touch.has-hover
+                                ? Tokens.teal : Tokens.teal-surface;
+                            animate background { duration: 140ms; easing: ease-out; }
+                            IconDisplay { icon: IconSet.ChevronLeft;
+                                size: 18px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                stroke: row-touch.has-hover
+                                    ? #04231f : Tokens.teal;
+                            }
                         }
 
                         Rectangle { horizontal-stretch: 1; }
 
                         VerticalLayout {
                             alignment: center;
-                            spacing: 1px;
+                            spacing: 2px;
                             Text {
                                 text: phone.name;
-                                font-size: 16px;
+                                font-size: 17px;
                                 font-weight: 600;
                                 color: Tokens.text;
                                 horizontal-alignment: right;
                             }
                             Text {
                                 text: phone.detail;
-                                font-size: 11px;
+                                font-size: 12px;
                                 color: Tokens.muted;
                                 horizontal-alignment: right;
                             }
                         }
 
                         Rectangle {
-                            width: 40px;
-                            height: 40px;
+                            width: 44px;
+                            height: 44px;
                             y: (parent.height - self.height) / 2;
-                            border-radius: 12px;
-                            background: #14b8a61a;
+                            border-radius: 13px;
+                            background: Tokens.teal-surface;
                             IconDisplay { icon: IconSet.Smartphone;
-                                size: 20px;
+                                size: 21px;
                                 x: (parent.width - self.width) / 2;
                                 y: (parent.height - self.height) / 2;
                                 stroke: Tokens.teal;
@@ -354,177 +495,369 @@ export component MainWindow inherits Window {
                     }
 
                     row-touch := TouchArea {
+                        accessible-role: button;
+                        accessible-label: "الاتصال بـ " + phone.name;
                         clicked => { root.connect(index); }
                     }
                 }
 
-                if root.phones.length == 0 && root.screen == "phones": VerticalLayout {
-                    spacing: 10px;
-                    alignment: center;
+                // Empty state: what happened, then the three steps
+                // that fix it, in the order the user does them.
+                if root.phones.length == 0 && root.screen == "phones":
+                Rectangle {
                     vertical-stretch: 1;
-                    HorizontalLayout {
+                    border-radius: 16px;
+                    background: Tokens.surface;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 16px;
                         alignment: center;
-                        IconDisplay { icon: IconSet.WifiOff; size: 34px; stroke: Tokens.faint; }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 60px;
+                                height: 60px;
+                                border-radius: 30px;
+                                background: Tokens.raised;
+                                IconDisplay { icon: IconSet.WifiOff;
+                                    size: 27px;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    stroke: Tokens.muted;
+                                }
+                            }
+                        }
+                        StepRow { number: 1;
+                            text: "افتح صوت على موبايلك"; }
+                        StepRow { number: 2;
+                            text: "دوس «ابدأ الإعلان عن الموبايل»"; }
+                        StepRow { number: 3;
+                            text: "تأكد إن الجهازين على نفس شبكة الواي فاي"; }
                     }
-                    Text {
-                        text: "الهاتف غير متصل";
-                        font-size: 24px;
-                        font-weight: 700;
-                        color: Tokens.text;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: "افتح صوت على موبايلك ودوس «ابدأ الإعلان عن الموبايل»، وتأكد إن الجهازين على نفس شبكة الواي فاي.";
-                        font-size: 13px;
-                        color: Tokens.muted;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                    }
+                }
+
+                if root.screen == "phones" && root.phones.length > 0:
+                Text {
+                    text: "الاتصال يعمل عبر الشبكة المحلية فقط، والصوت لا يغادرها.";
+                    font-size: 12px;
+                    color: Tokens.faint;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
             }
 
             // Approval: the comparison code is the whole screen.
             // Amber says waiting; the code is compared, never typed.
             if root.screen == "connecting": VerticalLayout {
-                spacing: 14px;
+                spacing: 16px;
                 vertical-stretch: 1;
                 alignment: center;
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 180ms; easing: ease-out; }
 
                 HorizontalLayout {
                     alignment: center;
-                    StateChip { label: "بانتظار الموافقة على الموبايل"; tint: Tokens.amber; }
+                    Rectangle {
+                        width: 60px;
+                        height: 60px;
+                        border-radius: 30px;
+                        background: Tokens.amber-surface;
+                        IconDisplay { icon: IconSet.ShieldCheck;
+                            size: 28px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            stroke: Tokens.amber;
+                        }
+                    }
                 }
-                Text {
-                    text: root.pair-code;
-                    font-size: 56px;
-                    font-weight: 700;
-                    letter-spacing: 12px;
-                    color: Tokens.text;
-                    horizontal-alignment: center;
+
+                Rectangle {
+                    border-radius: 16px;
+                    background: Tokens.surface;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    VerticalLayout {
+                        padding-top: 18px;
+                        padding-bottom: 18px;
+                        spacing: 6px;
+                        Text {
+                            text: "رمز التأكيد";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Tokens.muted;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: root.pair-code;
+                            font-size: 48px;
+                            font-weight: 700;
+                            letter-spacing: 6px;
+                            color: Tokens.text;
+                            horizontal-alignment: center;
+                        }
+                    }
                 }
+
                 Text {
-                    text: "قارن الكود ده باللي ظاهر على " + root.phone-name + "، ولو متطابق دوس «موافقة» على الموبايل.";
+                    text: "قارن الرمز باللي ظاهر على " + root.phone-name
+                        + "، ولو متطابق دوس «السماح بالاتصال» على الموبايل.";
                     font-size: 14px;
                     color: Tokens.muted;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
+                Text {
+                    text: "الطلب صالح لمدة دقيقة، وبعدها تقدر تحاول من جديد.";
+                    font-size: 12px;
+                    color: Tokens.faint;
+                    horizontal-alignment: center;
+                }
             }
 
-            // Listening: live wave and elapsed time lead; the four
-            // numbers that prove the link is fast stay secondary.
+            // Listening: live wave, elapsed time, and the level
+            // lead. The link numbers and the virtual-microphone
+            // state stay secondary but always visible, because
+            // "is my voice reaching Meet" is the real question.
             if root.screen == "streaming": VerticalLayout {
-                spacing: 18px;
+                spacing: 14px;
                 vertical-stretch: 1;
                 alignment: start;
-
-                HorizontalLayout {
-                    alignment: center;
-                    StateChip { label: "جارٍ الاستماع"; tint: Tokens.teal; }
-                }
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 180ms; easing: ease-out; }
 
                 HorizontalLayout {
                     alignment: center;
                     WaveMark {
-                        scale: 2;
+                        scale: 2.1;
                         live: true;
                         level: root.level;
                     }
                 }
 
-                Text {
-                    text: root.elapsed;
-                    font-size: 30px;
-                    font-weight: 600;
-                    color: Tokens.text;
-                    horizontal-alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Text {
+                        text: root.elapsed;
+                        font-size: 30px;
+                        font-weight: 600;
+                        color: Tokens.text;
+                        vertical-alignment: center;
+                    }
+                    IconDisplay { icon: IconSet.Mic;
+                        size: 20px;
+                        y: (parent.height - self.height) / 2;
+                        stroke: Tokens.teal;
+                    }
+                }
+
+                // Segmented level meter, filling from the right
+                // like the text. Segments read as an instrument,
+                // not a progress bar pretending to finish.
+                HorizontalLayout {
+                    spacing: 3px;
+                    height: 14px;
+                    for i in 24: Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 2px;
+                        background: (23 - i) < clamp(root.level, 0, 1) * 24
+                            ? Tokens.teal : #ffffff14;
+                        animate background { duration: 90ms; easing: ease-out; }
+                    }
+                }
+
+                if root.no-audio: Rectangle {
+                    border-radius: 12px;
+                    background: Tokens.amber-surface;
+                    border-width: 1px;
+                    border-color: #e5b35e55;
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+                        Text {
+                            text: "لسه مفيش صوت واصل. قرّب من الموبايل واتكلم، ولو استمر كده أوقف وحاول من جديد.";
+                            font-size: 12.5px;
+                            color: Tokens.text;
+                            horizontal-alignment: right;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        IconDisplay { icon: IconSet.TriangleAlert;
+                            size: 18px;
+                            y: (parent.height - self.height) / 2;
+                            stroke: Tokens.amber;
+                        }
+                    }
+                }
+
+                // Virtual microphone state: the answer to "will
+                // Meet hear me", with the fix when it is no.
+                Rectangle {
+                    border-radius: 14px;
+                    background: root.mic-state == "live"
+                        ? Tokens.teal-surface : Tokens.amber-surface;
+                    border-width: 1px;
+                    border-color: root.mic-state == "live"
+                        ? #14b8a655 : #e5b35e55;
+                    animate background { duration: 180ms; easing: ease-out; }
+                    HorizontalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 3px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: root.mic-line;
+                                font-size: 13.5px;
+                                font-weight: 700;
+                                color: Tokens.text;
+                                horizontal-alignment: right;
+                                wrap: word-wrap;
+                            }
+                            if root.mic-hint != "": Text {
+                                text: root.mic-hint;
+                                font-size: 12px;
+                                color: Tokens.muted;
+                                horizontal-alignment: right;
+                                wrap: word-wrap;
+                            }
+                        }
+                        IconDisplay {
+                            icon: root.mic-state == "live"
+                                ? IconSet.Mic : IconSet.MicOff;
+                            size: 22px;
+                            y: (parent.height - self.height) / 2;
+                            stroke: root.mic-state == "live"
+                                ? Tokens.teal : Tokens.amber;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    border-radius: 14px;
+                    background: Tokens.surface;
+                    border-width: 1px;
+                    border-color: Tokens.border;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 16px;
+                            Stat { label: "الشبكة RTT";
+                                value: root.stat-rtt;
+                                horizontal-stretch: 1; }
+                            Stat { label: "زمن الوصول التقديري";
+                                value: root.stat-latency;
+                                horizontal-stretch: 1; }
+                        }
+                        Rectangle {
+                            height: 1px;
+                            background: Tokens.border;
+                        }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            Stat { label: "الفقد";
+                                value: root.stat-lost;
+                                horizontal-stretch: 1; }
+                            Stat { label: "الاهتزاز jitter";
+                                value: root.stat-jitter;
+                                horizontal-stretch: 1; }
+                        }
+                        if root.capture-line != "": Text {
+                            text: root.capture-line;
+                            font-size: 11.5px;
+                            color: Tokens.faint;
+                            horizontal-alignment: right;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            // Stopping: brief, honest, and it names what is being
+            // put back, so the wait never reads as a freeze.
+            if root.screen == "stopping": VerticalLayout {
+                spacing: 14px;
+                vertical-stretch: 1;
+                alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    WaveMark { scale: 1.6; tint: Tokens.amber; }
                 }
                 Text {
-                    text: "تحدث بوضوح، صوتك واصل للكمبيوتر";
-                    font-size: 13px;
+                    text: "بنقفل الميكروفون وبنرجّع المايك الافتراضي اللي كان قبل الجلسة.";
+                    font-size: 13.5px;
                     color: Tokens.muted;
                     horizontal-alignment: center;
-                }
-
-                // Level meter: one track, one accent fill.
-                Rectangle {
-                    height: 6px;
-                    border-radius: 3px;
-                    background: #ffffff12;
-                    Rectangle {
-                        x: parent.width * (1 - clamp(root.level, 0, 1));
-                        width: parent.width * clamp(root.level, 0, 1);
-                        height: parent.height;
-                        border-radius: 3px;
-                        background: Tokens.teal;
-                        animate width { duration: 90ms; easing: ease-out; }
-                        animate x { duration: 90ms; easing: ease-out; }
-                    }
-                }
-
-                GridLayout {
-                    spacing: 16px;
-                    Row {
-                        Stat { label: "زمن الوصول"; value: root.stat-latency; }
-                        Stat { label: "الشبكة RTT"; value: root.stat-rtt; }
-                    }
-                    Row {
-                        Stat { label: "الاهتزاز jitter"; value: root.stat-jitter; }
-                        Stat { label: "الفقد"; value: root.stat-lost; }
-                    }
-                }
-
-                Text {
-                    text: root.mic-line;
-                    font-size: 12px;
-                    font-weight: 600;
-                    color: Tokens.teal;
-                    horizontal-alignment: right;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: root.capture-line;
-                    font-size: 11px;
-                    color: Tokens.faint;
-                    horizontal-alignment: right;
                     wrap: word-wrap;
                 }
             }
 
-            // Error: red is the state, the sentence is the way out.
+            // Error: red is the state, the sentence is what broke,
+            // the hint is the way out. Retry lives in the pill.
             if root.screen == "error": VerticalLayout {
-                spacing: 12px;
+                spacing: 14px;
                 vertical-stretch: 1;
                 alignment: center;
+                opacity: 0;
+                init => { self.opacity = 1; }
+                animate opacity { duration: 180ms; easing: ease-out; }
 
                 HorizontalLayout {
                     alignment: center;
-                    IconDisplay { icon: IconSet.TriangleAlert; size: 36px; stroke: Tokens.red; }
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    StateChip { label: "حدث خطأ"; tint: Tokens.red; }
+                    Rectangle {
+                        width: 60px;
+                        height: 60px;
+                        border-radius: 30px;
+                        background: Tokens.red-surface;
+                        IconDisplay { icon: IconSet.TriangleAlert;
+                            size: 28px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            stroke: Tokens.red;
+                        }
+                    }
                 }
                 Text {
                     text: root.error-line;
-                    font-size: 15px;
+                    font-size: 16px;
+                    font-weight: 600;
                     color: Tokens.text;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.error-hint != "": Text {
+                    text: root.error-hint;
+                    font-size: 13.5px;
+                    color: Tokens.muted;
                     horizontal-alignment: center;
                     wrap: word-wrap;
                 }
             }
 
-            // The floating dictation pill: glass, one action, meaning
+            // The floating action pill: glass, one action, meaning
             // follows the state. Stop is teal-filled while listening
-            // so the way out is never in doubt.
+            // so the way out is never in doubt; cancel actions stay
+            // quiet glass because they only step back.
             Rectangle {
-                height: 54px;
-                border-radius: 27px;
+                height: 56px;
+                border-radius: 28px;
                 background: root.screen == "streaming"
-                    ? (action-touch.has-hover ? #14b8a6 : #14b8a6d9)
-                    : (action-touch.has-hover ? #ffffff14 : #ffffff0a);
+                    ? (action-touch.pressed ? #0f9d8c
+                        : action-touch.has-hover ? #14b8a6 : #14b8a6d9)
+                    : root.screen == "stopping" ? #ffffff06
+                    : (action-touch.pressed ? #ffffff1c
+                        : action-touch.has-hover ? #ffffff14 : #ffffff0a);
                 border-width: 1px;
-                border-color: root.screen == "streaming" ? #ffffff33 : Tokens.rim;
+                border-color: root.screen == "streaming"
+                    ? #ffffff33 : Tokens.rim;
 
                 Rectangle {
                     x: 20px;
@@ -538,39 +871,63 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     alignment: center;
                     spacing: 10px;
-                    if root.screen == "streaming": IconDisplay { icon: IconSet.Square;
+                    if root.screen == "streaming": IconDisplay {
+                        icon: IconSet.Square;
                         size: 15px;
                         y: (parent.height - self.height) / 2;
                         stroke: #04231f;
                     }
-                    if root.screen == "phones" || root.screen == "error": IconDisplay { icon: IconSet.RefreshCw;
+                    if root.screen == "phones" || root.screen == "error":
+                    IconDisplay { icon: IconSet.RefreshCw;
                         size: 16px;
                         y: (parent.height - self.height) / 2;
                         stroke: Tokens.text;
                     }
-                    if root.screen == "discovering" || root.screen == "connecting": IconDisplay { icon: IconSet.LoaderCircle;
+                    if root.screen == "discovering"
+                        || root.screen == "connecting":
+                    IconDisplay { icon: IconSet.X;
                         size: 16px;
                         y: (parent.height - self.height) / 2;
-                        stroke: Tokens.amber;
+                        stroke: Tokens.muted;
+                    }
+                    if root.screen == "stopping": Rectangle {
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        transform-rotation:
+                            mod(animation-tick() / 1ms, 1200) / 1200 * 360deg;
+                        IconDisplay { icon: IconSet.LoaderCircle;
+                            size: 16px;
+                            stroke: Tokens.amber;
+                        }
                     }
                     Text {
-                        text: root.screen == "streaming" ? "إيقاف الإملاء"
-                            : root.screen == "discovering" ? "جارٍ البحث…"
-                            : root.screen == "connecting" ? "في انتظار موافقتك على الموبايل"
-                            : "ابحث عن الموبايل من جديد";
+                        text: root.screen == "streaming" ? "إيقاف الميكروفون"
+                            : root.screen == "discovering" ? "إيقاف البحث"
+                            : root.screen == "connecting" ? "إلغاء الاتصال"
+                            : root.screen == "stopping" ? "جارٍ الإيقاف…"
+                            : root.screen == "error" ? "حاول من جديد"
+                            : root.phones.length == 0
+                                ? "ابحث عن الموبايل من جديد"
+                                : "تحديث قائمة الموبايلات";
                         font-size: 15px;
                         font-weight: 700;
-                        color: root.screen == "streaming" ? #04231f : Tokens.text;
+                        color: root.screen == "streaming"
+                            ? #04231f : Tokens.text;
                         vertical-alignment: center;
                     }
                 }
 
                 action-touch := TouchArea {
+                    accessible-role: button;
                     clicked => {
                         if (root.screen == "streaming") {
                             root.stop-stream();
-                        } else if (root.screen != "discovering"
-                            && root.screen != "connecting") {
+                        } else if (root.screen == "discovering") {
+                            root.cancel-discovery();
+                        } else if (root.screen == "connecting") {
+                            root.cancel-connect();
+                        } else if (root.screen != "stopping") {
                             root.refresh();
                         }
                     }

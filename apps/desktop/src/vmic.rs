@@ -56,8 +56,13 @@ pub fn push_frame(ring: &SampleRing, frame: &[u8]) {
 // Live is only constructed on Windows; other platforms report Missing.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum MicStatus {
-    /// Cable found and streaming; this is the name apps will see.
+    /// Cable found, streaming, and set as the default microphone:
+    /// Meet and Discord will hear the phone without any picking.
     Live(String),
+    /// Cable found and streaming, but Windows would not make it
+    /// the default. The user picks CABLE Output by hand; the UI
+    /// must say so instead of promising a default that is not.
+    NotDefault(String),
     /// No cable installed; guidance text for the user.
     Missing(String),
 }
@@ -158,14 +163,30 @@ mod windows_impl {
         }
 
         // Make the cable the default microphone for this session,
-        // remembering what was default so we can put it back.
-        let previous_default = super::windows_default::make_cable_default();
+        // remembering what was default so we can put it back. The
+        // two outcomes are reported apart: "streaming and default"
+        // and "streaming, pick it yourself" feel identical from
+        // here and completely different inside Meet.
+        let (became_default, previous_default, default_name) =
+            super::windows_default::make_cable_default();
+        let status = if became_default {
+            // Name the endpoint Windows actually reports as the
+            // default now, read back after the switch. The UI
+            // shows it verbatim so a screenshot of SŌT can be
+            // compared with what Meet or Discord displays.
+            let name = default_name.unwrap_or_else(|| "CABLE Output".into());
+            MicStatus::Live(format!(
+                "المايك الافتراضي شغال: {name} — Meet وDiscord هيسمعوا موبايلك"
+            ))
+        } else {
+            MicStatus::NotDefault("المايك شغال بس مش الافتراضي: اختر CABLE Output بنفسك".into())
+        };
         (
             Some(VirtualMic {
                 _stream: stream,
                 previous_default,
             }),
-            MicStatus::Live("المايك شغال: اختر CABLE Output في Meet أو Discord".into()),
+            status,
         )
     }
 
@@ -249,9 +270,16 @@ mod windows_default {
     }
 
     /// Sets CABLE Output as default capture device for all roles.
-    /// Returns the previous default's id for later restore.
-    pub fn make_cable_default() -> Option<String> {
-        let enumerator = enumerator()?;
+    ///
+    /// Returns whether the switch actually happened, plus the
+    /// previous default's id for later restore. The two are kept
+    /// apart because "no previous default existed" and "Windows
+    /// refused the switch" need different words in the UI, even
+    /// though both leave nothing to restore.
+    pub fn make_cable_default() -> (bool, Option<String>, Option<String>) {
+        let Some(enumerator) = enumerator() else {
+            return (false, None, None);
+        };
         let previous = unsafe {
             enumerator
                 .GetDefaultAudioEndpoint(eCapture, eConsole)
@@ -259,10 +287,13 @@ mod windows_default {
                 .and_then(|device| endpoint_id(&device))
         };
         let cable_id = unsafe {
-            let collection = enumerator
-                .EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)
-                .ok()?;
-            let count = collection.GetCount().ok()?;
+            let Ok(collection) = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)
+            else {
+                return (false, None, None);
+            };
+            let Ok(count) = collection.GetCount() else {
+                return (false, None, None);
+            };
             let mut found = None;
             for index in 0..count {
                 if let Ok(device) = collection.Item(index) {
@@ -275,13 +306,29 @@ mod windows_default {
                     }
                 }
             }
-            found?
+            match found {
+                Some(id) => id,
+                None => return (false, None, None),
+            }
         };
-        if set_default_capture(&cable_id) {
-            previous
-        } else {
-            None
+        if !set_default_capture(&cable_id) {
+            return (false, None, None);
         }
+        // Read the default back instead of trusting the switch:
+        // PolicyConfig can report success while another app or a
+        // policy keeps a different endpoint in front. Only a
+        // read-back that names the cable counts as "default".
+        let current = unsafe {
+            enumerator
+                .GetDefaultAudioEndpoint(eCapture, eConsole)
+                .ok()
+                .and_then(|device| friendly_name(&device))
+        };
+        let verified = current
+            .as_deref()
+            .map(|name| name.to_lowercase().contains("cable output"))
+            .unwrap_or(false);
+        (verified, previous, current)
     }
 
     pub fn set_default_capture(device_id: &str) -> bool {
