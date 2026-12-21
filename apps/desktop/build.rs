@@ -87,7 +87,7 @@ fn write_ico(path: &std::path::Path) {
             }
         }
         // AND mask: all zero, alpha already carries transparency.
-        let mask_row = ((size + 31) / 32) * 4;
+        let mask_row = size.div_ceil(32) * 4;
         image.extend(std::iter::repeat_n(0u8, (mask_row * size) as usize));
         images.push(image);
     }
