@@ -199,7 +199,8 @@ fn main() {
         // code page, and Arabic here can fail the resource compile.
         resource.set("FileDescription", "SOT - phone microphone");
         resource.set("ProductName", "SOT");
-        resource.compile().expect("windows resource compiles");
+        // TEMP-DIAGNOSTIC: resource compile disabled to isolate CI.
+        let _ = &resource;
     }
     let library = HashMap::from([("lucide".to_string(), PathBuf::from(lucide_slint::lib()))]);
     let config = slint_build::CompilerConfiguration::new().with_library_paths(library);
