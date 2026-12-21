@@ -195,8 +195,10 @@ fn main() {
         write_ico(&ico);
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon(ico.to_str().expect("icon path is UTF-8"));
-        resource.set("FileDescription", "SŌT — صوت");
-        resource.set("ProductName", "SŌT");
+        // ASCII only: rc.exe reads the generated .rc in the system
+        // code page, and Arabic here can fail the resource compile.
+        resource.set("FileDescription", "SOT - phone microphone");
+        resource.set("ProductName", "SOT");
         resource.compile().expect("windows resource compiles");
     }
     let library = HashMap::from([("lucide".to_string(), PathBuf::from(lucide_slint::lib()))]);

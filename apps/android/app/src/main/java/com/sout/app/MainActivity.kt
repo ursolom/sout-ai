@@ -57,7 +57,7 @@ class MainActivity : Activity() {
     // The link itself lives in LinkEngine under the foreground
     // service, so this activity is only a window onto it: closing
     // the screen or locking the phone must not drop dictation.
-    @Volatile private var screen: LinkEngine.Screen = LinkEngine.LinkEngine.Screen.IDLE
+    @Volatile private var screen: LinkEngine.Screen = LinkEngine.Screen.IDLE
     private val mainHandler = Handler(Looper.getMainLooper())
 
     // What the primary button does on the error screen. Each error
@@ -330,7 +330,7 @@ class MainActivity : Activity() {
      * the previous state leaks into the next.
      */
     private fun show(
-        next: Screen,
+        next: LinkEngine.Screen,
         heading: String,
         sentence: String,
         factLabel: String = "",
