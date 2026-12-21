@@ -423,6 +423,13 @@ mod tests {
     }
 
     fn pair_with(script: Vec<&'static str>) -> Result<bool, PairError> {
+        // Pairing scenarios run one at a time: five fake phones
+        // racing on a loaded Windows runner made deadlines fire
+        // for scheduling reasons, not pairing ones. The contract
+        // under test is per-connection, so serializing loses
+        // nothing and keeps the deadlines honest.
+        static PAIR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = PAIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let address = fake_phone(script);
         let mut control = ControlChannel::connect(address).unwrap();
         let acked = std::cell::Cell::new(false);
@@ -441,7 +448,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "diagnosing windows ci failure")]
     fn pairing_acks_then_accepts() {
         assert!(matches!(
             pair_with(vec!["HELLO_ACK\t2\n", "ACCEPT\n"]),
@@ -450,7 +456,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "diagnosing windows ci failure")]
     fn pairing_without_ack_is_named_not_silent() {
         // The old phone app: Hello goes in, nothing comes back
         // until a human decides. That must fail fast as NoAck,
@@ -459,7 +464,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "diagnosing windows ci failure")]
     fn pairing_reject_and_timeout_are_distinct() {
         assert!(matches!(
             pair_with(vec!["HELLO_ACK\t2\n", "REJECT\n"]),
@@ -472,13 +476,11 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "diagnosing windows ci failure")]
     fn old_phone_accept_without_ack_still_pairs() {
         assert!(matches!(pair_with(vec!["ACCEPT\n"]), Ok(false)));
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "diagnosing windows ci failure")]
     fn wedged_phone_fails_fast_then_retry_pairs() {
         // The intermittent failure on the target phone: the
         // control server was wedged, Hello vanished, and only a
