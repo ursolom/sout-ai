@@ -464,7 +464,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "diagnosing windows ci failure")]
     fn pairing_reject_and_timeout_are_distinct() {
         assert!(matches!(
             pair_with(vec!["HELLO_ACK\t2\n", "REJECT\n"]),
@@ -477,7 +476,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "diagnosing windows ci failure")]
     fn old_phone_accept_without_ack_still_pairs() {
         assert!(matches!(pair_with(vec!["ACCEPT\n"]), Ok(false)));
     }
