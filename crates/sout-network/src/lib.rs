@@ -406,7 +406,7 @@ mod tests {
             }
             // Hold the socket open briefly so the desktop reads
             // the script, not a reset.
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_secs(3));
         });
         address
     }
@@ -419,8 +419,11 @@ mod tests {
             &mut control,
             "Test PC",
             "656500",
-            Duration::from_millis(300),
-            Duration::from_millis(300),
+            // Generous deadlines: a loaded Windows runner can
+            // take longer than 300 ms just to schedule the fake
+            // phone thread, which is not the failure under test.
+            Duration::from_secs(2),
+            Duration::from_secs(2),
             || acked.set(true),
         )
         .map(|()| acked.get())
