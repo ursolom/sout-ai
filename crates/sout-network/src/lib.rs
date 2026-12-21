@@ -170,17 +170,45 @@ pub enum PairError {
 /// the first moment the UI may say the request reached the phone.
 /// Deadlines are parameters so tests run in milliseconds while
 /// production waits seconds for the ack and a minute for Allow.
-/// A read deadline expiring, however the platform spells it.
-/// Windows sockets report WSAETIMEDOUT (10060) or WSAEWOULDBLOCK
-/// (10035) for SO_RCVTIMEO expiry, and not every Rust version
-/// maps both onto TimedOut/WouldBlock, so check the raw code too.
-/// Without this, a phone that never acks reads as a generic I/O
-/// failure on Windows instead of the named NoAck stage.
-fn is_timeout(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-    ) || matches!(error.raw_os_error(), Some(10035 | 10060))
+/// Receives one control line, giving up after `wait`.
+///
+/// The deadline is enforced by a timer thread that shuts the
+/// socket down, not by SO_RCVTIMEO: Windows spells a receive
+/// timeout several ways across versions, and pairing must fail
+/// as a named stage (NoAck / ApprovalTimeout), never as a
+/// generic I/O error or a hang. Shutting down only happens
+/// once the deadline has passed, when pairing is over anyway;
+/// a reply that lands in time cancels the timer.
+enum ReceiveError {
+    Deadline,
+    Io(std::io::Error),
+}
+
+fn receive_deadline(
+    control: &mut ControlChannel,
+    wait: Duration,
+) -> Result<Option<Control>, ReceiveError> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let fired = Arc::new(AtomicBool::new(false));
+    if let Ok(handle) = control.shutdown_handle() {
+        let cancelled = Arc::clone(&cancelled);
+        let fired = Arc::clone(&fired);
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            if !cancelled.load(Ordering::Relaxed) {
+                fired.store(true, Ordering::Relaxed);
+                let _ = handle.shutdown(std::net::Shutdown::Both);
+            }
+        });
+    }
+    let result = control.receive();
+    cancelled.store(true, Ordering::Relaxed);
+    match result {
+        Ok(Some(message)) => Ok(Some(message)),
+        _ if fired.load(Ordering::Relaxed) => Err(ReceiveError::Deadline),
+        Ok(None) => Ok(None),
+        Err(error) => Err(ReceiveError::Io(error)),
+    }
 }
 
 pub fn pair(
@@ -197,10 +225,7 @@ pub fn pair(
             code: code.to_string(),
         })
         .map_err(PairError::Io)?;
-    let _ = control.set_read_timeout(Some(ack_wait));
-    let first = control.receive();
-    let _ = control.set_read_timeout(None);
-    match first {
+    match receive_deadline(control, ack_wait) {
         Ok(Some(Control::HelloAck { .. })) => on_ack(),
         // An old phone app answers only after Allow, so Accept or
         // Reject as the first word means the code was shown and
@@ -208,22 +233,18 @@ pub fn pair(
         // gap is reported by the caller when it matters.
         Ok(Some(Control::Accept)) => return Ok(()),
         Ok(Some(Control::Reject)) => return Err(PairError::Rejected),
-        Ok(_) => return Err(PairError::NoAck),
-        Err(error) if is_timeout(&error) => return Err(PairError::NoAck),
-        Err(error) => return Err(PairError::Io(error)),
+        Err(ReceiveError::Deadline) | Ok(_) => return Err(PairError::NoAck),
+        Err(ReceiveError::Io(error)) => return Err(PairError::Io(error)),
     }
-    let _ = control.set_read_timeout(Some(approval_wait));
-    let reply = control.receive();
-    let _ = control.set_read_timeout(None);
-    match reply {
+    match receive_deadline(control, approval_wait) {
         Ok(Some(Control::Accept)) => Ok(()),
         Ok(Some(Control::Reject)) => Err(PairError::Rejected),
+        Err(ReceiveError::Deadline) => Err(PairError::ApprovalTimeout),
         Ok(_) => Err(PairError::Io(std::io::Error::new(
             std::io::ErrorKind::UnexpectedEof,
             "phone closed control channel during pairing",
         ))),
-        Err(error) if is_timeout(&error) => Err(PairError::ApprovalTimeout),
-        Err(error) => Err(PairError::Io(error)),
+        Err(ReceiveError::Io(error)) => Err(PairError::Io(error)),
     }
 }
 
