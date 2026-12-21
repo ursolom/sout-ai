@@ -52,6 +52,12 @@ fn write_ico(path: &std::path::Path) {
     let sizes = [16u32, 24, 32, 48, 64, 128, 256];
     let mut images: Vec<Vec<u8>> = Vec::new();
     for size in sizes {
+        // Vista and later expect the 256 entry PNG-compressed;
+        // the resource compiler rejects a BMP that large.
+        if size == 256 {
+            images.push(png_image(size));
+            continue;
+        }
         let mut image = Vec::new();
         // BITMAPINFOHEADER; height counts XOR plus AND masks.
         image.extend_from_slice(&40u32.to_le_bytes());
@@ -102,6 +108,82 @@ fn write_ico(path: &std::path::Path) {
         ico.extend_from_slice(&image);
     }
     std::fs::write(path, ico).expect("write generated icon");
+}
+
+/// Minimal PNG encoder (stored DEFLATE blocks, no compression
+/// library) for the 256px icon entry.
+#[cfg(windows)]
+fn png_image(size: u32) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for byte in bytes {
+            crc ^= *byte as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        png.extend_from_slice(kind);
+        png.extend_from_slice(data);
+        let mut crc_data = kind.to_vec();
+        crc_data.extend_from_slice(data);
+        png.extend_from_slice(&crc32(&crc_data).to_be_bytes());
+    }
+    // Raw scanlines, filter byte 0 per row, supersampled 2x2.
+    let mut raw = Vec::new();
+    for row in 0..size {
+        raw.push(0u8);
+        for col in 0..size {
+            let mut acc = [0u32; 4];
+            for sy in 0..2 {
+                for sx in 0..2 {
+                    let x = (col * 2 + sx) as f32 / (size * 2) as f32;
+                    let y = (row * 2 + sy) as f32 / (size * 2) as f32;
+                    let px = mark_pixel(x, y);
+                    for c in 0..4 {
+                        acc[c] += px[c] as u32;
+                    }
+                }
+            }
+            raw.extend_from_slice(&[
+                (acc[0] / 4) as u8,
+                (acc[1] / 4) as u8,
+                (acc[2] / 4) as u8,
+                (acc[3] / 4) as u8,
+            ]);
+        }
+    }
+    // zlib stream of stored blocks plus Adler-32.
+    let mut zlib = vec![0x78, 0x01];
+    for (i, block) in raw.chunks(65_535).enumerate() {
+        let last = (i + 1) * 65_535 >= raw.len();
+        zlib.push(u8::from(last));
+        zlib.extend_from_slice(&(block.len() as u16).to_le_bytes());
+        zlib.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in &raw {
+        a = (a + *byte as u32) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&size.to_be_bytes());
+    ihdr.extend_from_slice(&size.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut png, b"IHDR", &ihdr);
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    png
 }
 
 fn main() {
