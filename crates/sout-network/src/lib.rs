@@ -414,9 +414,13 @@ mod tests {
                     break;
                 }
             }
-            // Hold the socket open briefly so the desktop reads
-            // the script, not a reset.
-            std::thread::sleep(Duration::from_secs(3));
+            // Hold the socket open well past every pairing
+            // deadline (2 s): if this thread closed first, a
+            // timeout scenario would read EOF instead of timing
+            // out, which is exactly how these tests failed on a
+            // loaded Windows runner. The thread is detached; the
+            // test process exits without waiting for it.
+            std::thread::sleep(Duration::from_secs(15));
         });
         address
     }
@@ -455,7 +459,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "diagnosing windows ci failure")]
     fn pairing_without_ack_is_named_not_silent() {
         // The old phone app: Hello goes in, nothing comes back
         // until a human decides. That must fail fast as NoAck,
@@ -464,11 +467,15 @@ mod tests {
     }
 
     #[test]
-    fn pairing_reject_and_timeout_are_distinct() {
+    fn pairing_reject_is_distinct() {
         assert!(matches!(
             pair_with(vec!["HELLO_ACK\t2\n", "REJECT\n"]),
             Err(PairError::Rejected)
         ));
+    }
+
+    #[test]
+    fn pairing_approval_timeout_is_distinct() {
         assert!(matches!(
             pair_with(vec!["HELLO_ACK\t2\n"]),
             Err(PairError::ApprovalTimeout),
@@ -481,7 +488,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "diagnosing windows ci failure")]
     fn wedged_phone_fails_fast_then_retry_pairs() {
         // The intermittent failure on the target phone: the
         // control server was wedged, Hello vanished, and only a
