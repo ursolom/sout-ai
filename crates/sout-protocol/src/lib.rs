@@ -115,6 +115,17 @@ pub enum Control {
         pc_name: String,
         code: String,
     },
+    /// Phone's immediate reply to Hello: the request was received
+    /// and the comparison code is on screen (or in the approval
+    /// notification). Without it the desktop cannot tell "the
+    /// phone is showing the code" from "the request went into a
+    /// stale mDNS record and nobody is listening", and it used to
+    /// claim the request had arrived before connecting at all.
+    /// `version` is the phone app's control-protocol version, so a
+    /// future mismatch can say "update the phone app" plainly.
+    HelloAck {
+        version: u32,
+    },
     Accept,
     Reject,
     Start {
@@ -143,6 +154,7 @@ impl Control {
     pub fn to_line(&self) -> String {
         match self {
             Self::Hello { pc_name, code } => format!("HELLO\t{pc_name}\t{code}\n"),
+            Self::HelloAck { version } => format!("HELLO_ACK\t{version}\n"),
             Self::Accept => "ACCEPT\n".into(),
             Self::Reject => "REJECT\n".into(),
             Self::Start { udp_port } => format!("START\t{udp_port}\n"),
@@ -168,6 +180,9 @@ impl Control {
             "HELLO" => Some(Self::Hello {
                 pc_name: parts.next()?.to_string(),
                 code: parts.next()?.to_string(),
+            }),
+            "HELLO_ACK" => Some(Self::HelloAck {
+                version: parts.next()?.parse().ok()?,
             }),
             "ACCEPT" => Some(Self::Accept),
             "REJECT" => Some(Self::Reject),
@@ -246,6 +261,7 @@ mod tests {
                 pc_name: "Soliman PC".into(),
                 code: "482913".into(),
             },
+            Control::HelloAck { version: 2 },
             Control::Accept,
             Control::Start { udp_port: 47_111 },
             Control::Streaming {

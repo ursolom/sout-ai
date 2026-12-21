@@ -38,8 +38,8 @@ pub fn discover(wait: Duration) -> std::io::Result<Vec<DiscoveredPhone>> {
                     .next()
                     .unwrap_or("phone")
                     .to_string();
-                if let Some(ip) = info.get_addresses().iter().next() {
-                    let address = SocketAddr::new(*ip, info.get_port());
+                if let Some(ip) = choose_address(info.get_addresses()) {
+                    let address = SocketAddr::new(ip, info.get_port());
                     // mDNS re-announces the same phone repeatedly;
                     // the list shows each address once.
                     if !phones.iter().any(|p| p.address == address) {
@@ -53,6 +53,29 @@ pub fn discover(wait: Duration) -> std::io::Result<Vec<DiscoveredPhone>> {
     }
     let _ = daemon.shutdown();
     Ok(phones)
+}
+
+/// Picks the address the desktop should actually dial.
+///
+/// A phone advertises every interface it has, and the set order
+/// is arbitrary: taking the first address could hand the desktop
+/// an IPv6 link-local address with no scope, or a VPN interface,
+/// while the reachable Wi-Fi IPv4 sat in the same record. That
+/// failure looked exactly like "the code never appeared on the
+/// phone": discovery worked, TCP connect timed out, and Hello
+/// never arrived. Prefer private IPv4, then any IPv4, then
+/// global IPv6; link-local IPv6 is a last resort.
+fn choose_address(addresses: &std::collections::HashSet<IpAddr>) -> Option<IpAddr> {
+    fn rank(ip: &IpAddr) -> u8 {
+        match ip {
+            IpAddr::V4(v4) if v4.is_private() => 0,
+            IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() => 1,
+            IpAddr::V6(v6) if !v6.is_loopback() && (v6.segments()[0] & 0xffc0) != 0xfe80 => 2,
+            IpAddr::V4(_) => 3,
+            IpAddr::V6(_) => 4,
+        }
+    }
+    addresses.iter().copied().min_by_key(rank)
 }
 
 pub struct ControlChannel {
@@ -119,6 +142,89 @@ impl ControlChannel {
                 }
             }
         }
+    }
+}
+
+/// Why a pairing attempt ended, in stages the UI can word
+/// honestly. The old flow waited a full minute and then guessed;
+/// each stage here fails at its own deadline with its own cause.
+#[derive(Debug)]
+pub enum PairError {
+    /// TCP connected and Hello was sent, but the phone never
+    /// acknowledged showing the code. An older phone app (before
+    /// HELLO_ACK) looks exactly like this, and so does a control
+    /// server wedged on a half-open connection.
+    NoAck,
+    /// The phone acknowledged, then the human said no.
+    Rejected,
+    /// The phone acknowledged, then nobody answered in time.
+    ApprovalTimeout,
+    /// The channel broke mid-handshake.
+    Io(std::io::Error),
+}
+
+/// Runs the Hello handshake: send Hello, wait for the phone to
+/// acknowledge it is showing the code, then wait for the human.
+///
+/// `on_ack` fires the moment the acknowledgement lands, which is
+/// the first moment the UI may say the request reached the phone.
+/// Deadlines are parameters so tests run in milliseconds while
+/// production waits seconds for the ack and a minute for Allow.
+pub fn pair(
+    control: &mut ControlChannel,
+    pc_name: &str,
+    code: &str,
+    ack_wait: Duration,
+    approval_wait: Duration,
+    on_ack: impl FnOnce(),
+) -> Result<(), PairError> {
+    control
+        .send(&Control::Hello {
+            pc_name: pc_name.to_string(),
+            code: code.to_string(),
+        })
+        .map_err(PairError::Io)?;
+    let _ = control.set_read_timeout(Some(ack_wait));
+    let first = control.receive();
+    let _ = control.set_read_timeout(None);
+    match first {
+        Ok(Some(Control::HelloAck { .. })) => on_ack(),
+        // An old phone app answers only after Allow, so Accept or
+        // Reject as the first word means the code was shown and
+        // decided without an ack. Honor the decision; the version
+        // gap is reported by the caller when it matters.
+        Ok(Some(Control::Accept)) => return Ok(()),
+        Ok(Some(Control::Reject)) => return Err(PairError::Rejected),
+        Ok(_) => return Err(PairError::NoAck),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
+            return Err(PairError::NoAck)
+        }
+        Err(error) => return Err(PairError::Io(error)),
+    }
+    let _ = control.set_read_timeout(Some(approval_wait));
+    let reply = control.receive();
+    let _ = control.set_read_timeout(None);
+    match reply {
+        Ok(Some(Control::Accept)) => Ok(()),
+        Ok(Some(Control::Reject)) => Err(PairError::Rejected),
+        Ok(_) => Err(PairError::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "phone closed control channel during pairing",
+        ))),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
+            Err(PairError::ApprovalTimeout)
+        }
+        Err(error) => Err(PairError::Io(error)),
     }
 }
 
@@ -278,5 +384,114 @@ mod tests {
         assert_eq!(frames, 50);
         assert_eq!(receiver.stats().duplicates, 50);
         assert_eq!(receiver.stats().lost, 0);
+    }
+    // A fake phone on loopback TCP: reads Hello, then answers
+    // with the scripted lines. This is the pairing contract the
+    // Android app implements, exercised end to end.
+    fn fake_phone(script: Vec<&'static str>) -> SocketAddr {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            assert!(line.starts_with("HELLO\t"), "phone got: {line}");
+            for reply in script {
+                if writer.write_all(reply.as_bytes()).is_err() {
+                    break;
+                }
+            }
+            // Hold the socket open briefly so the desktop reads
+            // the script, not a reset.
+            std::thread::sleep(Duration::from_millis(400));
+        });
+        address
+    }
+
+    fn pair_with(script: Vec<&'static str>) -> Result<bool, PairError> {
+        let address = fake_phone(script);
+        let mut control = ControlChannel::connect(address).unwrap();
+        let acked = std::cell::Cell::new(false);
+        pair(
+            &mut control,
+            "Test PC",
+            "656500",
+            Duration::from_millis(300),
+            Duration::from_millis(300),
+            || acked.set(true),
+        )
+        .map(|()| acked.get())
+    }
+
+    #[test]
+    fn pairing_acks_then_accepts() {
+        assert!(matches!(
+            pair_with(vec!["HELLO_ACK\t2\n", "ACCEPT\n"]),
+            Ok(true)
+        ));
+    }
+
+    #[test]
+    fn pairing_without_ack_is_named_not_silent() {
+        // The old phone app: Hello goes in, nothing comes back
+        // until a human decides. That must fail fast as NoAck,
+        // never as a minute of false "request delivered".
+        assert!(matches!(pair_with(vec![]), Err(PairError::NoAck)));
+    }
+
+    #[test]
+    fn pairing_reject_and_timeout_are_distinct() {
+        assert!(matches!(
+            pair_with(vec!["HELLO_ACK\t2\n", "REJECT\n"]),
+            Err(PairError::Rejected)
+        ));
+        assert!(matches!(
+            pair_with(vec!["HELLO_ACK\t2\n"]),
+            Err(PairError::ApprovalTimeout)
+        ));
+    }
+
+    #[test]
+    fn old_phone_accept_without_ack_still_pairs() {
+        assert!(matches!(pair_with(vec!["ACCEPT\n"]), Ok(false)));
+    }
+
+    #[test]
+    fn wedged_phone_fails_fast_then_retry_pairs() {
+        // The intermittent failure on the target phone: the
+        // control server was wedged, Hello vanished, and only a
+        // force-stop revived it. The contract now: the wedged
+        // attempt fails fast and named, and a fresh attempt
+        // against a healthy phone pairs normally.
+        assert!(matches!(pair_with(vec![]), Err(PairError::NoAck)));
+        assert!(matches!(
+            pair_with(vec!["HELLO_ACK\t2\n", "ACCEPT\n"]),
+            Ok(true)
+        ));
+    }
+
+    #[test]
+    fn discovery_prefers_reachable_ipv4_over_link_local_ipv6() {
+        // The pairing failure on the target phone: the record
+        // carried several addresses and the desktop dialed an
+        // unreachable one, so Hello never reached the phone.
+        let addresses: std::collections::HashSet<IpAddr> = [
+            "fe80::1".parse().unwrap(),
+            "192.168.1.20".parse().unwrap(),
+            "fd00::2".parse().unwrap(),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            choose_address(&addresses),
+            Some("192.168.1.20".parse().unwrap())
+        );
+        let only_v6: std::collections::HashSet<IpAddr> =
+            ["fe80::1".parse().unwrap()].into_iter().collect();
+        assert_eq!(choose_address(&only_v6), Some("fe80::1".parse().unwrap()));
+        assert_eq!(choose_address(&Default::default()), None);
     }
 }
