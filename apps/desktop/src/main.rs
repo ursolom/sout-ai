@@ -185,17 +185,27 @@ fn connect(args: &[String]) {
             code: code.clone(),
         })
         .unwrap_or_else(|error| fail(format!("Could not greet the phone: {error}")));
-    println!("Code {code} — tap Allow on the phone if it matches.");
-    let reply = control
-        .receive()
-        .unwrap_or_else(|error| fail(format!("Pairing reply failed: {error}")));
-    match reply {
-        Some(Control::Accept) => println!("Allowed. Measuring link..."),
-        _ => {
-            eprintln!("Pairing rejected or timed out.");
-            std::process::exit(1);
+    println!("Code {code} — waiting for the phone to show it...");
+    // The phone acknowledges Hello before the human decides, so
+    // "the request arrived" is a fact, not a hope. Older phone
+    // builds answer only with Accept/Reject; both are honored.
+    let _ = control.set_read_timeout(Some(Duration::from_secs(60)));
+    loop {
+        match control.receive() {
+            Ok(Some(Control::HelloAck { .. })) => {
+                println!("Phone is showing the code — tap Allow if it matches.");
+            }
+            Ok(Some(Control::Accept)) => {
+                println!("Allowed. Measuring link...");
+                break;
+            }
+            _ => {
+                eprintln!("Pairing rejected, timed out, or the phone app is too old.");
+                std::process::exit(1);
+            }
         }
     }
+    let _ = control.set_read_timeout(None);
 
     let mut one_way_ms = None;
     if let Ok(rtt) = control.ping_rtt(0) {
