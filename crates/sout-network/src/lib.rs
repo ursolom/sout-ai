@@ -76,6 +76,18 @@ impl ControlChannel {
         self.writer.write_all(message.to_line().as_bytes())
     }
 
+    /// A second handle on the same socket, for cancelling a wait.
+    ///
+    /// Pairing blocks in `receive` while a human decides on the
+    /// phone. The UI's Cancel button needs a way to end that wait
+    /// from another thread: shutting this handle down makes the
+    /// blocked read return at once, and the session thread can
+    /// tell a user cancel apart from a network failure by checking
+    /// its own flag. Nothing else should write through this handle.
+    pub fn shutdown_handle(&self) -> std::io::Result<TcpStream> {
+        self.writer.try_clone()
+    }
+
     /// Bounds how long `receive` waits. Used for the optional
     /// STREAMING report so an older phone build cannot hang Start.
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
