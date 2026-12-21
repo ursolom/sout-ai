@@ -33,6 +33,12 @@ slint-build = "1.19"
 # compiled in at build time, no runtime asset loading.
 lucide-slint = "1.94"
 
+# Embeds the app icon and version info into the Windows exe so
+# Explorer, the taskbar and Alt-Tab show the SŌT mark instead of
+# a generic placeholder.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [lints]
 workspace = true
 
@@ -41,6 +47,12 @@ workspace = true
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18"
 windows-core = "0.101"
+# System tray presence: closing the window keeps the session
+# alive in the background, with an Arabic menu to reopen, stop
+# the mic, or quit for real. notify-rust shows the one-time
+# "still running in the background" hint through Windows itself.
+tray-icon = "0.21"
+notify-rust = "4"
 windows = { version = "0.101", features = [
     "Win32_Media_Audio",
     "Win32_System_Com",

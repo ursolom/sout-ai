@@ -11,9 +11,6 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -24,14 +21,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.ServerSocket
-import java.net.Socket
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
  * Companion screen: advertise by name, approve the PC, stream the mic.
@@ -65,21 +54,11 @@ class MainActivity : Activity() {
     private lateinit var stopMic: Button
 
     // One state at a time; the screen never mixes two meanings.
-    // CONNECTED is its own state: approved and paired, microphone
-    // still off. Folding it into ADVERTISING told the user the
-    // phone was merely visible when it was already connected.
-    private enum class Screen { IDLE, ADVERTISING, APPROVAL, CONNECTED, LISTENING, ERROR }
-
-    @Volatile private var screen: Screen = Screen.IDLE
-    private val executor = Executors.newSingleThreadExecutor()
+    // The link itself lives in LinkEngine under the foreground
+    // service, so this activity is only a window onto it: closing
+    // the screen or locking the phone must not drop dictation.
+    @Volatile private var screen: LinkEngine.Screen = LinkEngine.Screen.IDLE
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var server: ServerSocket? = null
-    @Volatile private var clientSocket: Socket? = null
-    private var streamer: MicStreamer? = null
-    private var nsdManager: NsdManager? = null
-    private var multicastLock: WifiManager.MulticastLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
-    @Volatile private var alive = true
 
     // What the primary button does on the error screen. Each error
     // carries its own way out instead of one generic retry.
@@ -161,8 +140,8 @@ class MainActivity : Activity() {
         primary = actionButton(teal = true).apply {
             setOnClickListener {
                 when (screen) {
-                    Screen.ERROR -> errorRetry()
-                    Screen.ADVERTISING -> stopLink()
+                    LinkEngine.Screen.ERROR -> errorRetry()
+                    LinkEngine.Screen.ADVERTISING -> LinkService.stop(this@MainActivity)
                     else -> startLink()
                 }
             }
@@ -170,6 +149,7 @@ class MainActivity : Activity() {
         approve = actionButton(teal = true).apply {
             text = "السماح بالاتصال"
             visibility = View.GONE
+            setOnClickListener { LinkEngine.approve() }
         }
         reject = actionButton(teal = false).apply {
             text = "رفض"
@@ -182,17 +162,7 @@ class MainActivity : Activity() {
         stopMic = actionButton(teal = true).apply {
             text = "إيقاف الميكروفون"
             visibility = View.GONE
-            setOnClickListener {
-                streamer?.stop()
-                streamer = null
-                // The PC is still connected; only the mic closed.
-                // Saying "advertising" here would be a lie about
-                // the state, so this lands on CONNECTED.
-                show(
-                    Screen.CONNECTED, "الميكروفون مقفول",
-                    "لسه متصل بالكمبيوتر. الإملاء يبدأ من الكمبيوتر لما تكون جاهز.",
-                )
-            }
+            setOnClickListener { LinkEngine.stopMic() }
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -254,11 +224,24 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(dp(16), 0, dp(16), dp(20)) })
         })
-        show(
-            Screen.IDLE, "اكتب بصوتك",
-            "حوّل موبايلك لميكروفون لاسلكي للكمبيوتر، على نفس شبكة الواي فاي ومن غير أي سحابة.",
-        )
+        // Reattach to whatever the service is already doing:
+        // reopening the app mid-stream lands on the live state,
+        // not on a fresh idle screen pretending nothing runs.
+        LinkEngine.addListener(stateListener)
     }
+
+    private val stateListener: (LinkEngine.UiState) -> Unit = { state ->
+        codeViewText = state.code
+        streamStartedAt = state.streamStartedAt
+        approvalDeadline = state.approvalDeadline
+        show(
+            state.screen, state.heading, state.sentence,
+            state.factLabel, state.factValue,
+        )
+        runOnUiThread { codeView.text = codeViewText }
+    }
+    @Volatile private var codeViewText = ""
+
 
     private fun matchWrap() = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -347,7 +330,7 @@ class MainActivity : Activity() {
      * the previous state leaks into the next.
      */
     private fun show(
-        next: Screen,
+        next: LinkEngine.Screen,
         heading: String,
         sentence: String,
         factLabel: String = "",
@@ -358,12 +341,12 @@ class MainActivity : Activity() {
         title.text = heading
         status.text = sentence
         val (chipText, chipColor) = when (next) {
-            Screen.IDLE -> "جاهز" to MUTED
-            Screen.ADVERTISING -> "ظاهر للكمبيوتر" to TEAL
-            Screen.APPROVAL -> "بانتظار موافقتك" to AMBER
-            Screen.CONNECTED -> "متصل بالكمبيوتر" to TEAL
-            Screen.LISTENING -> "جارٍ الاستماع" to TEAL
-            Screen.ERROR -> "حدث خطأ" to RED
+            LinkEngine.Screen.IDLE -> "جاهز" to MUTED
+            LinkEngine.Screen.ADVERTISING -> "ظاهر للكمبيوتر" to TEAL
+            LinkEngine.Screen.APPROVAL -> "بانتظار موافقتك" to AMBER
+            LinkEngine.Screen.CONNECTED -> "متصل بالكمبيوتر" to TEAL
+            LinkEngine.Screen.LISTENING -> "جارٍ الاستماع" to TEAL
+            LinkEngine.Screen.ERROR -> "حدث خطأ" to RED
         }
         chip.text = chipText
         chip.setTextColor(chipColor)
@@ -378,7 +361,7 @@ class MainActivity : Activity() {
         // live; stillness everywhere else.
         chip.animate().cancel()
         chip.alpha = 1f
-        if (next == Screen.APPROVAL || next == Screen.LISTENING) {
+        if (next == LinkEngine.Screen.APPROVAL || next == LinkEngine.Screen.LISTENING) {
             chip.animate().alpha(0.55f).setDuration(700)
                 .withEndAction {
                     if (screen == next) {
@@ -388,15 +371,15 @@ class MainActivity : Activity() {
         }
 
         codeView.visibility =
-            if (next == Screen.APPROVAL) View.VISIBLE else View.GONE
+            if (next == LinkEngine.Screen.APPROVAL) View.VISIBLE else View.GONE
         expiry.visibility =
-            if (next == Screen.APPROVAL) View.VISIBLE else View.GONE
+            if (next == LinkEngine.Screen.APPROVAL) View.VISIBLE else View.GONE
         approve.visibility =
-            if (next == Screen.APPROVAL) View.VISIBLE else View.GONE
+            if (next == LinkEngine.Screen.APPROVAL) View.VISIBLE else View.GONE
         stopMic.visibility =
-            if (next == Screen.LISTENING) View.VISIBLE else View.GONE
+            if (next == LinkEngine.Screen.LISTENING) View.VISIBLE else View.GONE
         steps.visibility =
-            if (next == Screen.IDLE) View.VISIBLE else View.GONE
+            if (next == LinkEngine.Screen.IDLE) View.VISIBLE else View.GONE
         detailRow.visibility =
             if (factValue.isEmpty()) View.GONE else View.VISIBLE
         detailLabel.text = factLabel
@@ -405,46 +388,51 @@ class MainActivity : Activity() {
         // The secondary button is Reject while approving and
         // Disconnect while connected; each state wires its own.
         when (next) {
-            Screen.APPROVAL -> {
+            LinkEngine.Screen.APPROVAL -> {
                 reject.text = "رفض"
                 reject.visibility = View.VISIBLE
+                reject.setOnClickListener { LinkEngine.reject() }
             }
-            Screen.CONNECTED -> {
+            LinkEngine.Screen.CONNECTED -> {
                 reject.text = "قطع الاتصال"
                 reject.setTextColor(INK)
                 reject.background = pill(Color.argb(30, 255, 255, 255), rim = true)
                 reject.visibility = View.VISIBLE
-                reject.setOnClickListener {
-                    // Closing the control socket ends the session
-                    // on both sides; the accept loop re-advertises.
-                    runCatching { clientSocket?.close() }
-                }
+                reject.setOnClickListener { LinkEngine.disconnect() }
             }
             else -> reject.visibility = View.GONE
         }
         primary.visibility = when (next) {
-            Screen.APPROVAL, Screen.LISTENING, Screen.CONNECTED -> View.GONE
+            LinkEngine.Screen.APPROVAL, LinkEngine.Screen.LISTENING, LinkEngine.Screen.CONNECTED -> View.GONE
             else -> View.VISIBLE
         }
         primary.text = when (next) {
-            Screen.ADVERTISING -> "إيقاف الإعلان"
-            Screen.ERROR -> "حاول من جديد"
+            LinkEngine.Screen.ADVERTISING -> "إيقاف الإعلان"
+            LinkEngine.Screen.ERROR -> "حاول من جديد"
             else -> "ابدأ الإعلان عن الموبايل"
         }
-        wave.live = next == Screen.LISTENING
+        wave.live = next == LinkEngine.Screen.LISTENING
         wave.tint = when (next) {
-            Screen.APPROVAL -> AMBER
-            Screen.ERROR -> RED
+            LinkEngine.Screen.APPROVAL -> AMBER
+            LinkEngine.Screen.ERROR -> RED
             else -> TEAL
         }
         wave.invalidate()
 
         // Timers belong to their state and die with it.
-        if (previous == Screen.LISTENING && next != Screen.LISTENING) {
+        if (previous == LinkEngine.Screen.LISTENING && next != LinkEngine.Screen.LISTENING) {
             mainHandler.removeCallbacks(elapsedTick)
         }
-        if (previous == Screen.APPROVAL && next != Screen.APPROVAL) {
+        if (previous == LinkEngine.Screen.APPROVAL && next != LinkEngine.Screen.APPROVAL) {
             mainHandler.removeCallbacks(expiryTick)
+        }
+        if (next == LinkEngine.Screen.LISTENING) {
+            mainHandler.removeCallbacks(elapsedTick)
+            mainHandler.post(elapsedTick)
+        }
+        if (next == LinkEngine.Screen.APPROVAL) {
+            mainHandler.removeCallbacks(expiryTick)
+            mainHandler.post(expiryTick)
         }
         // State changes crossfade instead of snapping; the content
         // is already correct, motion only explains the change.
@@ -460,7 +448,7 @@ class MainActivity : Activity() {
     // the mic is live without pretending to be a level meter.
     private val elapsedTick = object : Runnable {
         override fun run() {
-            if (screen != Screen.LISTENING) return
+            if (screen != LinkEngine.Screen.LISTENING) return
             val secs = (System.currentTimeMillis() - streamStartedAt) / 1000
             detailLabel.text = "مدة البث"
             detailValue.text = if (secs >= 3600) {
@@ -477,7 +465,7 @@ class MainActivity : Activity() {
     // so both screens agree on whether a request is still live.
     private val expiryTick = object : Runnable {
         override fun run() {
-            if (screen != Screen.APPROVAL) return
+            if (screen != LinkEngine.Screen.APPROVAL) return
             val left = ((approvalDeadline - System.currentTimeMillis()) / 1000)
                 .coerceAtLeast(0)
             expiry.text = "ينتهي الطلب خلال %02d:%02d".format(left / 60, left % 60)
@@ -486,11 +474,11 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        alive = false
+        // The screen goes; the link stays. Stopping is the
+        // owner's explicit move in the app or the notification.
+        LinkEngine.removeListener(stateListener)
         mainHandler.removeCallbacks(elapsedTick)
         mainHandler.removeCallbacks(expiryTick)
-        stopLink(showIdle = false)
-        executor.shutdownNow()
         super.onDestroy()
     }
 
@@ -520,7 +508,7 @@ class MainActivity : Activity() {
                 ))
             }
             show(
-                Screen.ERROR, "إذن الميكروفون مرفوض",
+                LinkEngine.Screen.ERROR, "إذن الميكروفون مرفوض",
                 "من غير إذن الميكروفون صوت مش هيقدر يبعت صوتك للكمبيوتر. فعّل الإذن من إعدادات التطبيق وارجع هنا.",
             )
             runOnUiThread { primary.text = "فتح إعدادات التطبيق" }
@@ -528,248 +516,35 @@ class MainActivity : Activity() {
     }
 
     private fun startLink() {
-        if (server != null) return
         // Ask for the microphone at the moment it is needed, with
         // the reason on screen first. Advertising a mic we cannot
         // open would only fail later, mid-session.
         if (!hasMicPermission()) {
             show(
-                Screen.IDLE, "محتاجين إذن الميكروفون",
+                LinkEngine.Screen.IDLE, "محتاجين إذن الميكروفون",
                 "صوت بيستخدم ميكروفون الموبايل عشان يبعت صوتك للكمبيوتر على الشبكة المحلية بس.",
             )
             runOnUiThread { primary.text = "السماح بالميكروفون" }
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST)
             return
         }
-        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        multicastLock = wifi.createMulticastLock("sout-mdns").apply {
-            setReferenceCounted(false)
-            acquire()
-        }
-        // Keep the radio awake while dictating; released on stop.
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-        } else {
-            @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
-        }
-        wifiLock = wifi.createWifiLock(mode, "sout-audio").apply {
-            setReferenceCounted(false)
-            acquire()
-        }
-        executor.execute {
-            val socket = ServerSocket(0)
-            server = socket
-            advertise(socket.localPort)
-            showAdvertising()
-            while (alive && server != null) {
-                runCatching { handleClient(socket.accept()) }
-                // A finished session must not make the phone vanish.
-                // NSD registrations go stale after a client leaves
-                // (seen on the target phone: discover found nothing
-                // until the app was restarted), so re-register the
-                // same service before waiting for the next PC. The
-                // user should never have to touch the phone between
-                // dictations.
-                if (alive && server != null) readvertise(socket.localPort)
-            }
-        }
-    }
-
-    private fun showAdvertising() {
-        show(
-            Screen.ADVERTISING, "الموبايل ظاهر للكمبيوتر",
-            "افتح صوت على الكمبيوتر واختر موبايلك من القائمة عشان نبدأ.",
-            factLabel = "ظاهر على الشبكة باسم",
-            factValue = deviceName(),
-        )
-    }
-
-    private fun stopLink(showIdle: Boolean = true) {
-        streamer?.stop()
-        streamer = null
-        runCatching { clientSocket?.close() }
-        clientSocket = null
-        runCatching { server?.close() }
-        server = null
-        nsdManager?.let { manager ->
-            registration?.let { runCatching { manager.unregisterService(it) } }
-        }
-        registration = null
-        multicastLock?.takeIf { it.isHeld }?.release()
-        wifiLock?.takeIf { it.isHeld }?.release()
-        if (showIdle) {
-            show(
-                Screen.IDLE, "اكتب بصوتك",
-                "الإعلان واقف. ابدأ الإعلان عشان الكمبيوتر يشوف الموبايل.",
+        // Android 13+ wants a say about notifications; the
+        // approval request rides one, so ask while we are here.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2,
             )
         }
-    }
-
-    private var registration: NsdManager.RegistrationListener? = null
-
-    private fun deviceName(): String = Build.MODEL ?: "Android phone"
-
-    // Drops the old registration and publishes a fresh one on the
-    // same port. Unregister is asynchronous; registering immediately
-    // after can collide with the dying record, so failures retry
-    // once after a short pause instead of giving up silently.
-    private fun readvertise(port: Int) {
-        val manager = nsdManager ?: return
-        registration?.let { runCatching { manager.unregisterService(it) } }
-        registration = null
-        Thread.sleep(300)
-        advertise(port)
-        showAdvertising()
-    }
-
-    private fun advertise(port: Int) {
-        val info = NsdServiceInfo().apply {
-            serviceName = deviceName()
-            serviceType = Protocol.SERVICE_TYPE
-            setPort(port)
-        }
-        val listener = object : NsdManager.RegistrationListener {
-            override fun onServiceRegistered(info: NsdServiceInfo) {}
-            override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {
-                errorRetry = {
-                    stopLink(showIdle = false)
-                    startLink()
-                }
-                show(
-                    Screen.ERROR, "الإعلان على الشبكة فشل",
-                    "تأكد إن الجهازين على نفس شبكة الواي فاي، وإن الشبكة مش مانعة اكتشاف الأجهزة، وحاول من جديد.",
-                )
-            }
-            override fun onServiceUnregistered(info: NsdServiceInfo) {}
-            override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) {}
-        }
-        registration = listener
-        nsdManager = getSystemService(Context.NSD_SERVICE) as NsdManager
-        nsdManager?.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
-    }
-
-    private fun handleClient(client: Socket) {
-        clientSocket = client
-        val reader = BufferedReader(InputStreamReader(client.getInputStream()))
-        val writer = OutputStreamWriter(client.getOutputStream())
-        fun reply(line: String) {
-            writer.write(line + "\n")
-            writer.flush()
-        }
-        var approved = false
-        var pcName = ""
-        while (alive) {
-            val line = reader.readLine() ?: break
-            when (val message = Control.parse(line)) {
-                is Control.Hello -> {
-                    pcName = message.pcName
-                    approved = askAllow(message)
-                    reply(if (approved) "ACCEPT" else "REJECT")
-                    if (!approved) break
-                    show(
-                        Screen.CONNECTED, "متصل بالكمبيوتر",
-                        "الميكروفون مقفول لحد ما الإملاء يبدأ من الكمبيوتر.",
-                        factLabel = "الكمبيوتر المتصل",
-                        factValue = pcName,
-                    )
-                }
-                is Control.Start -> if (approved) {
-                    streamer?.stop()
-                    // Engine switches and mic failures land on the
-                    // phone screen, in Arabic, never as silent
-                    // dead air.
-                    val mic = MicStreamer(client.inetAddress, message.udpPort) { note ->
-                        setStatus(engineNote(note))
-                    }
-                    streamer = mic
-                    // Report the capture engine and its buffer depth
-                    // so the PC can estimate mouth-to-PC latency from
-                    // real numbers, not guesses.
-                    val info = mic.start()
-                    reply("STREAMING\t$info")
-                    streamStartedAt = System.currentTimeMillis()
-                    show(
-                        Screen.LISTENING, "جارٍ الاستماع",
-                        "تحدث بوضوح (${engineName(info)}). صوتك بيتبعت للكمبيوتر دلوقتي.",
-                        factLabel = "مدة البث",
-                        factValue = "00:00",
-                    )
-                    mainHandler.post(elapsedTick)
-                }
-                Control.Stop -> {
-                    streamer?.stop()
-                    streamer = null
-                    show(
-                        Screen.CONNECTED, "الميكروفون مقفول",
-                        "لسه متصل بالكمبيوتر. الإملاء يبدأ من الكمبيوتر لما تكون جاهز.",
-                        factLabel = "الكمبيوتر المتصل",
-                        factValue = pcName,
-                    )
-                }
-                is Control.Ping -> reply("PONG\t${message.sentAtUs}")
-                null -> Unit
-            }
-        }
-        streamer?.stop()
-        streamer = null
-        runCatching { client.close() }
-        if (clientSocket === client) clientSocket = null
-        if (alive && server != null) showAdvertising()
-    }
-
-    /**
-     * Approval lives on the main screen, not a dialog: the code is
-     * huge, the choice is one tap, and the state is unambiguous.
-     * The network thread waits on the latch; the UI never blocks.
-     * The request expires with the desktop's one-minute wait, so a
-     * forgotten prompt never stays approvable.
-     */
-    private fun askAllow(hello: Control.Hello): Boolean {
-        val latch = CountDownLatch(1)
-        var allowed = false
-        approvalDeadline = System.currentTimeMillis() + APPROVAL_TIMEOUT_MS
-        runOnUiThread {
-            codeView.text = formatCode(hello.code)
-            approve.setOnClickListener { allowed = true; latch.countDown() }
-            reject.setOnClickListener { latch.countDown() }
-        }
-        show(
-            Screen.APPROVAL, "تأكيد الاتصال",
-            "الكمبيوتر ده بيطلب الاتصال بموبايلك. قارن رمز التأكيد باللي ظاهر على شاشته، ووافق بس لو متطابق.",
-            factLabel = "اسم الكمبيوتر",
-            factValue = hello.pcName,
-        )
-        mainHandler.post(expiryTick)
-        latch.await(APPROVAL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        return allowed
-    }
-
-    // Six digits as two groups of three, matching the desktop.
-    private fun formatCode(code: String): String =
-        if (code.length == 6) "${code.substring(0, 3)} ${code.substring(3)}"
-        else code
-
-    // The engine name in words the user can act on, not a code.
-    private fun engineName(info: String): String =
-        if (info.startsWith("aaudio")) "وضع السرعة القصوى" else "الوضع الاحتياطي"
-
-    // Capture-engine notes arrive in English from the streamer;
-    // the screen speaks Arabic, so translate at the boundary.
-    private fun engineNote(note: String): String = when {
-        note.contains("stalled") ->
-            "محرك السرعة القصوى وقف، واتنقلنا للوضع الاحتياطي. كمل كلام عادي."
-        note.contains("no audio") || note.contains("did not open") ->
-            "محرك السرعة القصوى ما اشتغلش، فشغالين بالوضع الاحتياطي."
-        note.contains("permission") ->
-            "الميكروفون ما بدأش. تأكد إن إذن الميكروفون مفعّل لصوت."
-        note.contains("stopped delivering") ->
-            "الميكروفون وقف عن إرسال الصوت. أوقف من الكمبيوتر وحاول من جديد."
-        else -> note
+        // Started from the visible app, as Android 11 requires
+        // for the microphone to survive the screen locking.
+        LinkService.start(this)
     }
 
     private companion object {
         const val MIC_REQUEST = 1
-        const val APPROVAL_TIMEOUT_MS = 60_000L
     }
 }
 

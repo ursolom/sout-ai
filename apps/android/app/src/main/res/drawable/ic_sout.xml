@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Five-bar SŌT mark. Notification icons are tinted by the
+     system, so the bars are plain white silhouettes here. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M0.6,10.5h2.4v3H0.6zM5.2,7.5h2.4v9H5.2zM9.8,4.5h2.4v15H9.8zM14.4,7.5h2.4v9h-2.4zM19,10.5h2.4v3H19z" />
+</vector>
