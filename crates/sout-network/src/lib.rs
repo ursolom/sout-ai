@@ -292,7 +292,12 @@ impl AudioReceiver {
                 }
                 Err(ref e)
                     if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
+                        || e.kind() == std::io::ErrorKind::TimedOut
+                        // Windows reports ICMP port-unreachable on a
+                        // UDP socket as ConnectionReset; the stream
+                        // is not over, one datagram just had nowhere
+                        // to land. Keep receiving.
+                        || e.kind() == std::io::ErrorKind::ConnectionReset => {}
                 Err(_) => break,
             }
             if last_report.elapsed() >= interval {
@@ -370,6 +375,12 @@ mod tests {
                     permitted = false;
                     break;
                 }
+                // Pace like the phone (one frame every 10 ms, here
+                // compressed): blasting all 100 datagrams at once
+                // overflows the small default Windows receive
+                // buffer and drops frames the receiver never saw,
+                // which is a test artifact, not a receiver bug.
+                std::thread::sleep(Duration::from_millis(2));
             }
             std::thread::sleep(Duration::from_millis(300));
             stop_sender.store(true, Ordering::Relaxed);
